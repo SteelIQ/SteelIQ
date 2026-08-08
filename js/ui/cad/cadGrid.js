@@ -22,19 +22,29 @@
 
   let instance = null;
 
-  function init() {
+function init() {
     if (!global.App || !global.App.CadViewport) {
-      console.error('[CadGrid] App.CadViewport is not loaded — check that cadViewport.js is included before cadGrid.js.');
+      console.error('[CadGrid] App.CadViewport is not loaded');
       return;
     }
-    if (!document.getElementById('canvas-stage')) return;
+    const stageEl = document.getElementById('canvas-stage');
+    if (!stageEl) return;
+
+    // FIX: Destroy any existing instance and clear the overlay before re-init
+    if (instance && instance.destroy) {
+        instance.destroy(); 
+    }
+    const oldOverlay = document.getElementById('canvas-grid-overlay');
+    if (oldOverlay) {
+        oldOverlay.remove();
+    }
 
     instance = global.App.CadViewport.create({
       id: 'plan-view',
       stage: 'canvas-stage',
-      viewportId: 'canvas-viewport', // reuse the real viewport — see note above
-      overlayId: 'canvas-grid-overlay',
-      mode: 'grid-only',           // canvas.js owns #canvas-viewport's pan/zoom itself
+      viewportId: 'canvas-viewport',
+      overlayId: 'canvas-grid-overlay', // Creates a new <canvas> internally
+      mode: 'grid-only',         // canvas.js owns #canvas-viewport's pan/zoom itself
       mmToPx: 0.42,
       majorSpacingMm: 100,
       minorSpacingMm: 10,

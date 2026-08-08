@@ -171,10 +171,8 @@
   flex: 1;
   position: relative;
   overflow: hidden;
-  background-image:
-    linear-gradient(var(--grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
-  background-size: 24px 24px;
+  /* Let the JS handle the grid */
+  background-color: var(--bg-canvas); 
 }
 #canvas-viewport {
   position: absolute;

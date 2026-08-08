@@ -32,9 +32,16 @@
 
   // ---------------------------------------------------------------- pan/zoom
 
-  function applyTransform() {
+function applyTransform() {
+    // 1. Transform the SVG shapes
     viewport().style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
-    if (global.App.CadGrid) global.App.CadGrid.updateView(scale, panX, panY, 0, 0);
+    
+    // 2. Tell the grid to redraw using the exact same matrix
+    if (global.App.CadGrid) {
+       // Note: Depending on your cadViewport implementation, you might need to 
+       // adjust originX and originY to match the center of the zoom.
+       global.App.CadGrid.updateView(scale, panX, panY, 0, 0); 
+    }
   }
 
   function zoomBy(factor, center) {

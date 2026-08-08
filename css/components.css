@@ -260,10 +260,7 @@
   position: relative;
   height: 460px;
   overflow: hidden;
-  background-image:
-    linear-gradient(var(--grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
-  background-size: 24px 24px;
+
   background-color: var(--bg-canvas);
 }
 
