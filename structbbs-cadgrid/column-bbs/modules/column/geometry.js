@@ -161,6 +161,15 @@
           isCircle: false,
         };
       }
+      case 'custom': {
+        if (Array.isArray(g.vertices) && g.vertices.length >= 3) {
+          return { vertices: g.vertices, isCircle: false };
+        }
+        // Not drawn yet (brand-new custom column) — a placeholder
+        // rectangle so nothing downstream (area/centroid/bar layout)
+        // divides by zero while the person is about to draw it.
+        return { vertices: rectVerts(g.boundingLength || 600, g.boundingWidth || 600), isCircle: false };
+      }
       default: {
         return { vertices: rectVerts(g.boundingLength || 600, g.boundingWidth || 600), isCircle: false };
       }
@@ -169,6 +178,52 @@
 
   function rectVerts(w, h) {
     return [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
+  }
+
+  // -------------------------------------------------------- polygon validity
+
+  function segmentsIntersect(p1, p2, p3, p4) {
+    function cross(o, a, b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+    function onSegment(p, q, r) {
+      return Math.min(p.x, r.x) - 1e-9 <= q.x && q.x <= Math.max(p.x, r.x) + 1e-9
+        && Math.min(p.y, r.y) - 1e-9 <= q.y && q.y <= Math.max(p.y, r.y) + 1e-9;
+    }
+    const d1 = cross(p3, p4, p1), d2 = cross(p3, p4, p2), d3 = cross(p1, p2, p3), d4 = cross(p1, p2, p4);
+    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+    if (Math.abs(d1) < 1e-9 && onSegment(p3, p1, p4)) return true;
+    if (Math.abs(d2) < 1e-9 && onSegment(p3, p2, p4)) return true;
+    if (Math.abs(d3) < 1e-9 && onSegment(p1, p3, p2)) return true;
+    if (Math.abs(d4) < 1e-9 && onSegment(p1, p4, p2)) return true;
+    return false;
+  }
+
+  /** Is this a valid simple polygon — at least 3 points, no duplicate
+   *  consecutive points, no two non-adjacent edges crossing, non-zero
+   *  area? A HARD gate before committing any hand-drawn custom shape: a
+   *  self-intersecting polygon doesn't error, it silently produces a
+   *  WRONG area/centroid/inertia (the shoelace/scanline math both assume
+   *  a simple polygon, with no way to detect the violation after the
+   *  fact) — so this has to be checked at the moment of drawing, not
+   *  discovered later from a nonsensical calc result. */
+  function isValidSimplePolygon(vertices) {
+    const n = vertices.length;
+    if (n < 3) return { valid: false, reason: 'Needs at least 3 points.' };
+    for (let i = 0; i < n; i++) {
+      const a = vertices[i], b = vertices[(i + 1) % n];
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) return { valid: false, reason: 'Two consecutive points are the same — remove the duplicate.' };
+    }
+    for (let i = 0; i < n; i++) {
+      const a1 = vertices[i], a2 = vertices[(i + 1) % n];
+      for (let j = i + 1; j < n; j++) {
+        const adjacent = (j === i + 1) || (i === 0 && j === n - 1);
+        if (adjacent) continue;
+        const b1 = vertices[j], b2 = vertices[(j + 1) % n];
+        if (segmentsIntersect(a1, a2, b1, b2)) return { valid: false, reason: 'Outline edges cross themselves — the shape must be simple (non-crossing).' };
+      }
+    }
+    const area = Math.abs(polygonArea(vertices));
+    if (area < 1) return { valid: false, reason: 'Outline has zero (or near-zero) area.' };
+    return { valid: true, reason: null };
   }
 
   function regularPolygon(r, sides, cx, cy) {
@@ -427,6 +482,17 @@
   /** Like placeAllBars(), but every group's positions pass through
    *  groupPositions() first, so hand-placed bars (Phase 5) show up
    *  exactly where they were left instead of at their auto position. */
+  /** Resolves a cross-tie anchor {groupId, indexInGroup} against an
+   *  already-resolved bars list (from resolveBars) to that bar's actual
+   *  (x,y). Returns null if the anchor no longer matches any bar — e.g.
+   *  the group was deleted or its bar count shrank below indexInGroup —
+   *  so callers (tie weight, drawing) can skip it gracefully instead of
+   *  crashing on a stale reference. */
+  function resolveTieAnchor(bars, anchor) {
+    if (!anchor) return null;
+    return bars.find((b) => b.groupId === anchor.groupId && b.indexInGroup === anchor.indexInGroup) || null;
+  }
+
   function resolveBars(column) {
     const outline = buildOutline(column);
     const edgeMap = classifyEdges(outline.vertices);
@@ -452,7 +518,8 @@
     placeAllBars, placeGroupBars, recomputeSpacing, groupDepth, groupDepthInfo,
     maxSafeDepth, safeDepth, insetShapeForGroup, nearestPointOnPolygon,
     nearestPointOnCircle, snapToRing, polygonArea, grossAreaMm2,
-    groupPositions, resolveBars,
+    groupPositions, resolveBars, resolveTieAnchor,
+    isValidSimplePolygon, segmentsIntersect,
     dist,
   };
 })(window);

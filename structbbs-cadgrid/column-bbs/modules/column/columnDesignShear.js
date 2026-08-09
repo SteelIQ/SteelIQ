@@ -22,6 +22,19 @@
  * half of Ast acts as the tension-face steel for the pt used in the τc
  * formula (a common simplification in practice, not a code-mandated
  * split) — flagged so it isn't mistaken for an exact code rule.
+ *
+ * NESTED/CROSS-TIE MODEL — column.ties is an array of tie configurations
+ * (see column.js's header), each with a `legs[]` of one `main` perimeter
+ * hoop plus any number of `cross` legs anchored to specific bars. For
+ * shear capacity (Asv), a cross-tie leg only contributes to the axis its
+ * span actually crosses — approximated from which coordinate (x or y) the
+ * anchor-to-anchor span is longer along, since this app doesn't track an
+ * explicit "leg direction" field separately from its two anchor points.
+ * A closed main hoop always contributes 2 legs to EITHER axis (both
+ * pairs of opposite sides resist shear in their respective direction).
+ * For confinement (Ash), every resolvable leg counts regardless of
+ * orientation, since IS 13920's confinement intent is core restraint in
+ * general, not a directional shear check.
  */
 (function (global) {
   'use strict';
@@ -45,6 +58,69 @@
     return Math.max(...column.bars.map((g) => g.diameter));
   }
 
+  /** The main perimeter hoop's diameter — the one that governs cover
+   *  depth (cross-ties sit inside it, they don't change the outer
+   *  dimension). Falls back to the first configuration's diameter if,
+   *  somehow, no main leg is found (also flagged elsewhere as its own
+   *  danger-level check in calc.js's runSafetyChecks). */
+  function mainTieDiameter(column) {
+    global.App.ColumnModel.normalizeTies(column);
+    for (const config of column.ties) {
+      if ((config.legs || []).some((l) => l.role === 'main')) return config.diameter || 8;
+    }
+    return (column.ties[0] && column.ties[0].diameter) || 8;
+  }
+
+  /** Which axis a cross-tie leg's shear-plane crossing counts toward —
+   *  see module header. Returns null if either anchor bar no longer
+   *  resolves (stale reference — already flagged by calc.js's own check;
+   *  this just makes sure a stale leg silently contributes zero rather
+   *  than throwing here too). */
+  function crossLegAxis(bars, leg) {
+    const Geometry = global.App.Geometry;
+    const a = Geometry.resolveTieAnchor(bars, leg.anchorA);
+    const b = Geometry.resolveTieAnchor(bars, leg.anchorB);
+    if (!a || !b) return null;
+    const dx = Math.abs(b.x - a.x), dy = Math.abs(b.y - a.y);
+    return dy >= dx ? 'x' : 'y'; // spans mostly in Y -> crosses an X-axis shear plane, and vice versa
+  }
+
+  /** Total tie-leg area actually resisting shear on one axis, summed
+   *  across every tie configuration and every leg — replaces the old
+   *  hardcoded "2-legged tie" assumption now that cross-ties exist. */
+  function shearLegArea(column, axis) {
+    global.App.ColumnModel.normalizeTies(column);
+    const { bars } = global.App.Geometry.resolveBars(column);
+    let area = 0;
+    column.ties.forEach((config) => {
+      const barArea = (Math.PI / 4) * Math.pow(config.diameter || 8, 2);
+      (config.legs || []).forEach((leg) => {
+        if (leg.role === 'main') area += 2 * barArea;
+        else if (leg.role === 'cross' && crossLegAxis(bars, leg) === axis) area += barArea;
+      });
+    });
+    return area;
+  }
+
+  /** Every resolvable leg's area, summed across all configs — used for
+   *  IS 13920 confinement (Ash), which credits any leg regardless of
+   *  orientation. */
+  function confiningLegArea(column) {
+    global.App.ColumnModel.normalizeTies(column);
+    const Geometry = global.App.Geometry;
+    const { bars } = Geometry.resolveBars(column);
+    let area = 0;
+    column.ties.forEach((config) => {
+      const barArea = (Math.PI / 4) * Math.pow(config.diameter || 8, 2);
+      (config.legs || []).forEach((leg) => {
+        if (leg.role === 'main') { area += 2 * barArea; return; }
+        const a = Geometry.resolveTieAnchor(bars, leg.anchorA), b = Geometry.resolveTieAnchor(bars, leg.anchorB);
+        if (a && b) area += barArea;
+      });
+    });
+    return area;
+  }
+
   /** Effective depth in the direction relevant to a given axis: overall
    *  paired depth minus cover, tie, and half the (largest) bar diameter —
    *  same "paired depth" convention as columnDesign.js. */
@@ -52,7 +128,7 @@
     const ColumnDesign = global.App.ColumnDesign;
     const D = ColumnDesign.pairedDepth(column, axis);
     const cover = column.geometry.clearCover || 40;
-    const tieDia = column.ties.diameter || 8;
+    const tieDia = mainTieDiameter(column);
     const barDia = largestBarDiameter(column);
     return D - cover - tieDia - barDia / 2;
   }
@@ -80,7 +156,7 @@
     let requiredSpacing = null;
     if (needsShearSteel) {
       const Vus = Math.abs(Vu) - tcCol * b * d;
-      const Asv = 2 * (Math.PI / 4) * Math.pow(column.ties.diameter || 8, 2); // 2-legged tie
+      const Asv = shearLegArea(column, axis); // sums ALL legs (main + cross-ties) actually crossing this axis's shear plane
       requiredSpacing = (0.87 * fy * Asv * d) / Math.max(Vus, 1);
     }
 
@@ -94,8 +170,11 @@
   // -------------------------------------------------------- 11. tie rules
 
   /** IS 456 Cl. 26.5.3.2: tie diameter and spacing minima/maxima, checked
-   *  against the column's own configured ties. */
+   *  against EVERY tie configuration on the column (each config has its
+   *  own diameter/spacing, e.g. a tighter end-zone cross-tie set vs. the
+   *  main hoop) — `adequate` is true only if all of them pass. */
   function tieCompliance(column) {
+    global.App.ColumnModel.normalizeTies(column);
     const ColumnDesign = global.App.ColumnDesign;
     const largestDia = largestBarDiameter(column);
     const smallestDia = Math.min(...column.bars.map((g) => g.diameter));
@@ -105,14 +184,25 @@
     const minTieDia = Math.max(6, largestDia / 4);
     const maxSpacing = Math.min(leastLateralDim, 16 * smallestDia, 300);
 
-    const providedDia = column.ties.diameter;
-    const providedSpacing = Math.min(column.ties.spacingMiddle, column.ties.spacingEnd);
+    const perConfig = column.ties.map((config, i) => {
+      const providedDia = config.diameter || 8;
+      const providedSpacing = Math.min(config.spacingMiddle || 150, config.spacingEnd || 100);
+      return {
+        configIndex: i, providedDia, providedSpacing,
+        diameterAdequate: providedDia >= minTieDia,
+        spacingAdequate: providedSpacing <= maxSpacing,
+        adequate: providedDia >= minTieDia && providedSpacing <= maxSpacing,
+      };
+    });
 
+    // Compatibility fields (first config) for any caller not yet reading
+    // perConfig — mirrors the same pattern calc.js's tieWeight() uses.
+    const first = perConfig[0] || {};
     return {
-      minTieDia, maxSpacing, providedDia, providedSpacing,
-      diameterAdequate: providedDia >= minTieDia,
-      spacingAdequate: providedSpacing <= maxSpacing,
-      adequate: providedDia >= minTieDia && providedSpacing <= maxSpacing,
+      minTieDia, maxSpacing, perConfig,
+      providedDia: first.providedDia, providedSpacing: first.providedSpacing,
+      diameterAdequate: first.diameterAdequate, spacingAdequate: first.spacingAdequate,
+      adequate: perConfig.every((c) => c.adequate),
     };
   }
 
@@ -135,7 +225,7 @@
     const fck = Number(String(column.concreteGrade).replace(/[^0-9]/g, '')) || 25;
     const fy = DevLap.FY_BY_GRADE[column.steelGrade] || 500;
     const cover = column.geometry.clearCover || 40;
-    const tieDia = column.ties.diameter || 8;
+    const tieDia = mainTieDiameter(column);
     const { Dx, Dy } = ColumnDesign.outlineExtents(column);
     const minDim = Math.min(Dx, Dy);
 
@@ -149,7 +239,7 @@
     const Ash1 = 0.18 * sh * h * (fck / fy) * Math.max(Ag / Ak - 1, 0);
     const Ash2 = 0.05 * sh * h * (fck / fy);
     const AshRequired = Math.max(Ash1, Ash2);
-    const AshProvided = (Math.PI / 4) * Math.pow(tieDia, 2) * 2; // 2-legged, same tie used throughout — a real design may need extra cross-ties for confinement specifically
+    const AshProvided = confiningLegArea(column); // now sums main + every resolvable cross-tie leg
 
     const noLapZoneLength = DevLap.noLapZoneLength(column);
 
@@ -208,7 +298,7 @@
 
   global.App = global.App || {};
   global.App.ColumnDesignShear = {
-    tauC, tauCColumn, effectiveDepth, shearCheck,
+    tauC, tauCColumn, effectiveDepth, shearCheck, mainTieDiameter, crossLegAxis, shearLegArea, confiningLegArea,
     tieCompliance, confinementCheck, lapSpliceSummary, shearTieSummary,
   };
 })(window);

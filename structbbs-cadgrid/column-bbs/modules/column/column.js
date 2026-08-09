@@ -30,6 +30,66 @@
   const SWATCH_COLORS = ['#FF6A3D', '#34D6C4', '#E4D34F', '#3ECF8E', '#7CA8FF', '#C77DFF', '#FF8FA3'];
 
   /**
+   * Tie data model (nested/cross-tie support).
+   * -----------------------------------------------------------------------
+   * column.ties is an ARRAY of tie CONFIGURATIONS (almost always just one,
+   * but supports rare cases of two genuinely different diameter/spacing
+   * groups on the same column). Each configuration shares one diameter,
+   * spacing, and hook angle across all of its LEGS — matching how a real
+   * tie schedule reads (e.g. "3-#3 @ 5" (6 sets), @10" middle" means one
+   * #3 configuration with 3 legs, repeated as a "set" at every level).
+   *
+   * legs[]: exactly one `role:'main'` leg (the closed perimeter hoop —
+   * every column has this) plus zero or more `role:'cross'` legs (a
+   * straight tie between two specific longitudinal bars, restraining an
+   * internal bar the main hoop's corners don't reach — IS 456
+   * Cl. 26.5.3.2(c)). A cross leg's anchors reference bars by
+   * {groupId, indexInGroup}, resolved against Geometry.resolveBars() at
+   * render/calc time — NOT baked coordinates, so a cross-tie stays
+   * attached to "that bar" even if the column is later resized.
+   */
+  function defaultTieLeg(type) {
+    return { id: nextId(), role: 'main', shape: type === 'circular' ? 'circular' : 'rectangular' };
+  }
+
+  function defaultTieConfig(type) {
+    return {
+      id: nextId(),
+      diameter: 8,
+      spacingMiddle: 150,
+      spacingEnd: 100,
+      endZoneLength: 750,
+      hook: 135,
+      legs: [defaultTieLeg(type)],
+    };
+  }
+
+  function defaultTieConfigs(type) {
+    return [defaultTieConfig(type)];
+  }
+
+  /** Migrates an OLD single-object column.ties (pre-nested-tie-support
+   *  projects) into the new array-of-configs shape, in place. Safe to call
+   *  on an already-migrated column (no-op). Every module that reads
+   *  column.ties should call this defensively first, the same way
+   *  loadAnalysisPanel.js's ensureLoadAnalysisFields() back-fills
+   *  member/loads on old saves. */
+  function normalizeTies(column) {
+    if (Array.isArray(column.ties)) return column;
+    const old = column.ties || {};
+    column.ties = [{
+      id: nextId(),
+      diameter: old.diameter || 8,
+      spacingMiddle: old.spacingMiddle || 150,
+      spacingEnd: old.spacingEnd || 100,
+      endZoneLength: old.endZoneLength || 750,
+      hook: old.hook || 135,
+      legs: [{ id: nextId(), role: 'main', shape: old.shape === 'polygon-cross' ? 'rectangular' : (old.shape || 'rectangular') }],
+    }];
+    return column;
+  }
+
+  /**
    * Create a new Column with sensible engineering defaults. `overrides`
    * (partial) is shallow-merged on top for duplication / import flows.
    */
@@ -68,20 +128,15 @@
       bars: [
         { id: nextId(), diameter: 16, count: 4, placement: 'corner', manualPositions: null },
       ],
-      ties: {
-        diameter: 8,
-        spacingMiddle: 150,
-        spacingEnd: 100,
-        endZoneLength: 750,
-        shape: 'rectangular',
-        hook: 135,
-      },
+      ties: defaultTieConfigs(type),
       notes: '',
       status: 'draft', // draft | checked | warning
       createdAt: Date.now(),
       swatch: SWATCH_COLORS[Math.floor(Math.random() * SWATCH_COLORS.length)],
     };
-    return deepMerge(base, overrides);
+    const built = deepMerge(base, overrides);
+    if (overrides.ties) built.ties = overrides.ties; // array replaces wholesale — deepMerge doesn't merge arrays element-wise
+    return built;
   }
 
   function deepMerge(target, source) {
@@ -110,5 +165,8 @@
   }
 
   global.App = global.App || {};
-  global.App.ColumnModel = { createColumn, cloneColumn, defaultGeometry, suggestName, nextId };
+  global.App.ColumnModel = {
+    createColumn, cloneColumn, defaultGeometry, suggestName, nextId,
+    defaultTieLeg, defaultTieConfig, defaultTieConfigs, normalizeTies,
+  };
 })(window);

@@ -46,6 +46,10 @@
       <div class="notice" style="margin-bottom:14px;">${infoIcon()}<span>Seismic detailing (IS 13920): keep lap splices outside the <strong>${bbs.noLapZoneMm}mm</strong> confining zone at each beam-column joint face.</span></div>
       ` : ''}
 
+      ${bbs.tieWarnings && bbs.tieWarnings.length ? `
+      <div class="notice" style="margin-bottom:14px; border-color:var(--warning);">${warningIcon()}<span>${bbs.tieWarnings.map(escapeHtml).join('<br>')}</span></div>
+      ` : ''}
+
       <div class="calc-section">
         <h4>Bar Bending Schedule <span class="text-muted" style="font-weight:400; text-transform:none; letter-spacing:0;">— per column, × ${qty} in building</span></h4>
         <table class="calc-table">
@@ -92,6 +96,10 @@
 
   function infoIcon() {
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/></svg>';
+  }
+
+  function warningIcon() {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--warning);"><path d="M12 9v4M12 17h.01"/><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>';
   }
 
   function init() {

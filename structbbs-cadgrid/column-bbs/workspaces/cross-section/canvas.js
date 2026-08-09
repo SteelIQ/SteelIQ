@@ -56,10 +56,12 @@
 
   let scale = 1, panX = 60, panY = 40;
   let selectedBarKey = null;
+  let crossTiePick = null; // { colId, anchorA: {groupId, indexInGroup} | null } while "+ Cross-Tie" pick mode is active
   let dragState = null;
+  let drawState = null; // { colId, points: [{x,y}] } while drawing/redrawing a custom outline
   let lastContentHeightPx = 0; // bottom of the currently-drawn column, in local (unscaled) px — used to anchor the grid origin
 
-  const toolState = { snapPerimeter: true, gridSnap: false, symmetricDrag: false };
+  const toolState = { snapPerimeter: true, gridSnap: false, symmetricDrag: false, ortho: false };
 
   // ---------------------------------------------------------------- pan/zoom
 
@@ -120,9 +122,18 @@
       panning = false;
       viewport().classList.remove('panning');
       if (wasPanning && !movedSinceDown && !e.target.closest('[data-bar-key]')) {
-        selectedBarKey = null;
-        render();
+        if (drawState) {
+          handleDrawClick(e);
+        } else {
+          selectedBarKey = null;
+          render();
+        }
       }
+    });
+    stageEl.addEventListener('dblclick', (e) => { if (drawState) finishDrawing(); });
+    stageEl.addEventListener('pointermove', (e) => {
+      if (!drawState) return;
+      updateRubberBand(applySnapAndOrtho(screenToMm(e.clientX, e.clientY), drawState.points));
     });
 
     // Live world-coordinate readout in the CAD grid's HUD, following the
@@ -139,6 +150,153 @@
     document.getElementById('hud-zoom-reset').addEventListener('click', resetView);
     document.getElementById('hud-export-svg').addEventListener('click', () => exportDrawing('svg'));
     document.getElementById('hud-export-png').addEventListener('click', () => exportDrawing('png'));
+  }
+
+  // ------------------------------------------------------------ custom draw
+
+  /** Screen (client) coords -> mm, inverting the pan/zoom transform AND
+   *  the view's own internal <g transform="translate(40,40)"> margin —
+   *  same MM_TO_PX scale crossSectionView.js draws with, so a placed
+   *  point lines up exactly under the cursor. */
+  function screenToMm(clientX, clientY) {
+    const rect = stage().getBoundingClientRect();
+    const localPxX = (clientX - rect.left - panX) / scale - 40;
+    const localPxY = (clientY - rect.top - panY) / scale - 40;
+    return { x: localPxX / MM_TO_PX, y: localPxY / MM_TO_PX };
+  }
+
+  const DRAW_GRID_MM = 25;
+  const CLOSE_SNAP_PX = 12; // screen px, so the close-snap radius feels the same at any zoom
+
+  /** Applies grid snap, ortho constraint (relative to the last placed
+   *  point), and end-point snap (to close the shape by clicking back on
+   *  the first point) — in that order, so ortho constrains the grid-
+   *  snapped point and close-snap can still override both if the cursor
+   *  is genuinely back near the start. */
+  function applySnapAndOrtho(pt, points) {
+    let { x, y } = pt;
+    if (toolState.gridSnap) {
+      x = Math.round(x / DRAW_GRID_MM) * DRAW_GRID_MM;
+      y = Math.round(y / DRAW_GRID_MM) * DRAW_GRID_MM;
+    }
+    if (toolState.ortho && points.length > 0) {
+      const last = points[points.length - 1];
+      if (Math.abs(x - last.x) > Math.abs(y - last.y)) y = last.y; else x = last.x;
+    }
+    if (points.length >= 3) {
+      const first = points[0];
+      const distPx = Math.hypot(x - first.x, y - first.y) * MM_TO_PX * scale;
+      if (distPx < CLOSE_SNAP_PX) return { x: first.x, y: first.y, closesShape: true };
+    }
+    return { x, y };
+  }
+
+  function startDrawMode(col) {
+    if (crossTiePick) { crossTiePick = null; updateCrossTieButtonState(); }
+    drawState = { colId: col.id, points: [] };
+    updateDrawButtonState();
+    global.App.Toast.show('Click to place points. Double-click or Enter to finish, Backspace to undo, Esc to cancel.');
+    render();
+  }
+
+  function cancelDrawMode(silent) {
+    drawState = null;
+    updateDrawButtonState();
+    if (!silent) global.App.Toast.show('Drawing cancelled');
+    render();
+  }
+
+  function handleDrawClick(e) {
+    const col = state.getSelected();
+    if (!col || !drawState || drawState.colId !== col.id) { drawState = null; return; }
+    const pt = applySnapAndOrtho(screenToMm(e.clientX, e.clientY), drawState.points);
+    if (pt.closesShape) { finishDrawing(); return; }
+    drawState.points.push({ x: pt.x, y: pt.y });
+    render();
+  }
+
+  function finishDrawing() {
+    const col = state.getSelected();
+    if (!col || !drawState || drawState.colId !== col.id) { drawState = null; return; }
+    const pts = drawState.points;
+    const check = global.App.Geometry.isValidSimplePolygon(pts);
+    if (!check.valid) {
+      global.App.Toast.show(`Can't close shape: ${check.reason}`, { danger: true });
+      return; // stay in draw mode so mistakes can be undone/fixed, not lost
+    }
+    col.geometry.vertices = pts.map((p) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 }));
+    // The outline just changed shape — any hand-placed bar could now sit
+    // outside it or overlap an edge. Same policy already used for bar
+    // count/diameter/placement edits: fall back to auto layout.
+    col.bars.forEach((g) => { g.manualPositions = null; });
+    state.updateColumn(col.id, { geometry: col.geometry, bars: col.bars });
+    drawState = null;
+    updateDrawButtonState();
+    global.App.Toast.show('Custom outline updated');
+    render();
+  }
+
+  function undoLastPoint() {
+    if (!drawState || !drawState.points.length) return;
+    drawState.points.pop();
+    render();
+  }
+
+  function updateDrawButtonState() {
+    const btn = document.getElementById('pt-draw-outline');
+    if (!btn) return;
+    const active = !!drawState;
+    btn.classList.toggle('active', active);
+    btn.textContent = active ? 'Finish / Esc to cancel' : 'Draw / Redraw Outline';
+  }
+
+  /** Cheap live preview: called on every pointermove while drawing, so it
+   *  directly repositions two persistent elements rather than rebuilding
+   *  the whole SVG (which render() does, and which would be wasteful at
+   *  mousemove frequency for a column with many bars). */
+  function updateRubberBand(pt) {
+    const line = document.getElementById('draw-rubberband');
+    const ghost = document.getElementById('draw-ghost-point');
+    if (!line || !ghost || !drawState || !drawState.points.length) return;
+    const last = drawState.points[drawState.points.length - 1];
+    line.setAttribute('x1', last.x * MM_TO_PX); line.setAttribute('y1', last.y * MM_TO_PX);
+    line.setAttribute('x2', pt.x * MM_TO_PX); line.setAttribute('y2', pt.y * MM_TO_PX);
+    line.setAttribute('display', '');
+    ghost.setAttribute('cx', pt.x * MM_TO_PX); ghost.setAttribute('cy', pt.y * MM_TO_PX);
+    ghost.setAttribute('r', pt.closesShape ? 6 : 3.5);
+    ghost.setAttribute('fill', pt.closesShape ? 'var(--success)' : 'var(--bg-panel)');
+    ghost.setAttribute('display', '');
+  }
+
+  /** Draws the in-progress outline (committed segments, point markers,
+   *  and the rubber-band/ghost placeholders updateRubberBand() will move)
+   *  into the SAME <g transform="translate(40,40)"> the base column
+   *  drawing uses, so mm coordinates line up exactly. */
+  function renderDrawOverlay(svgRoot) {
+    const g = svgRoot.querySelector('g');
+    if (!g || !drawState) return;
+    const ns = 'http://www.w3.org/2000/svg';
+    const el = (tag, attrs) => {
+      const node = document.createElementNS(ns, tag);
+      Object.keys(attrs).forEach((k) => node.setAttribute(k, attrs[k]));
+      return node;
+    };
+    const pts = drawState.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      g.appendChild(el('line', { x1: pts[i].x * MM_TO_PX, y1: pts[i].y * MM_TO_PX, x2: pts[i + 1].x * MM_TO_PX, y2: pts[i + 1].y * MM_TO_PX, stroke: 'var(--accent)', 'stroke-width': 1.6 }));
+    }
+    pts.forEach((p, i) => {
+      g.appendChild(el('circle', {
+        cx: p.x * MM_TO_PX, cy: p.y * MM_TO_PX, r: i === 0 ? 5 : 3.5,
+        fill: i === 0 ? 'var(--accent)' : 'var(--bg-panel)', stroke: 'var(--accent)', 'stroke-width': 1.5,
+      }));
+    });
+    const rubberband = el('line', { x1: 0, y1: 0, x2: 0, y2: 0, stroke: 'var(--accent)', 'stroke-width': 1, 'stroke-dasharray': '4 3', display: 'none' });
+    rubberband.id = 'draw-rubberband';
+    g.appendChild(rubberband);
+    const ghost = el('circle', { cx: 0, cy: 0, r: 3.5, fill: 'var(--bg-panel)', stroke: 'var(--accent)', 'stroke-width': 1.5, display: 'none' });
+    ghost.id = 'draw-ghost-point';
+    g.appendChild(ghost);
   }
 
   // ------------------------------------------------------------------ render
@@ -160,6 +318,7 @@
       onBarElement: (wrap, bar) => wireBarInteraction(wrap, col, bar),
     });
     viewport().appendChild(svgRoot);
+    if (drawState && drawState.colId === col.id) renderDrawOverlay(svgRoot);
     renderMarkLegend(col, bars);
 
     // Content's own bounding box (without the view's outer margin/legend
@@ -169,6 +328,9 @@
     const bbox = View.boundsOf(outline.vertices);
     lastContentHeightPx = bbox.h * MM_TO_PX;
     syncGrid();
+
+    const drawBtn = document.getElementById('pt-draw-outline');
+    if (drawBtn) drawBtn.style.display = col.type === 'custom' ? '' : 'none';
   }
 
   // ------------------------------------------------------------- bar drag
@@ -258,11 +420,73 @@
       group.manualPositions = positions.map((p) => ({ x: round1(p.x), y: round1(p.y) }));
       state.updateColumn(col.id, { bars: col.bars });
       global.App.Toast.show('Bar position updated');
+    } else if (crossTiePick && crossTiePick.colId === col.id) {
+      handleCrossTiePickClick(col, { groupId: group.id, indexInGroup: dragState.barIndex });
     } else {
       selectedBarKey = (selectedBarKey === key ? null : key);
       render();
     }
     dragState = null;
+  }
+
+  // ------------------------------------------------------- cross-tie picking
+
+  /** "+ Cross-Tie" mode: click one bar, then a second, to add a cross-tie
+   *  leg between them (a straight tie restraining an internal bar the
+   *  main hoop's corners don't reach — IS 456 Cl. 26.5.3.2(c)). Added to
+   *  the column's FIRST tie configuration — a rare column needing a
+   *  second diameter/spacing group for its cross-ties can be adjusted
+   *  afterward in the Properties panel. */
+  function handleCrossTiePickClick(col, anchor) {
+    if (!crossTiePick.anchorA) {
+      crossTiePick.anchorA = anchor;
+      global.App.Toast.show('Now click the second bar to connect');
+      updateCrossTieButtonState();
+      return;
+    }
+    const a = crossTiePick.anchorA, b = anchor;
+    if (a.groupId === b.groupId && a.indexInGroup === b.indexInGroup) {
+      global.App.Toast.show('Pick two DIFFERENT bars for a cross-tie.', { danger: true });
+      return;
+    }
+    global.App.ColumnModel.normalizeTies(col);
+    const config = col.ties[0];
+    const duplicate = (config.legs || []).some((leg) => leg.role === 'cross'
+      && ((sameAnchor(leg.anchorA, a) && sameAnchor(leg.anchorB, b)) || (sameAnchor(leg.anchorA, b) && sameAnchor(leg.anchorB, a))));
+    if (duplicate) {
+      global.App.Toast.show('A cross-tie already connects these two bars.', { danger: true });
+    } else {
+      config.legs.push({ id: global.App.ColumnModel.nextId(), role: 'cross', anchorA: a, anchorB: b });
+      state.updateColumn(col.id, { ties: col.ties });
+      global.App.Toast.show('Cross-tie added');
+    }
+    crossTiePick = null;
+    updateCrossTieButtonState();
+    render();
+  }
+
+  function sameAnchor(x, y) { return x && y && x.groupId === y.groupId && x.indexInGroup === y.indexInGroup; }
+
+  function toggleCrossTiePickMode(col) {
+    if (drawState) { global.App.Toast.show('Finish or cancel drawing the outline first.', { danger: true }); return; }
+    if (crossTiePick && crossTiePick.colId === col.id) {
+      crossTiePick = null;
+      global.App.Toast.show('Cross-tie picking cancelled');
+    } else {
+      crossTiePick = { colId: col.id, anchorA: null };
+      global.App.Toast.show('Click the first bar for a new cross-tie');
+    }
+    updateCrossTieButtonState();
+  }
+
+  function updateCrossTieButtonState() {
+    const btn = document.getElementById('pt-add-crosstie');
+    if (!btn) return;
+    const active = !!crossTiePick;
+    btn.classList.toggle('active', active);
+    btn.textContent = active
+      ? (crossTiePick.anchorA ? 'Click 2nd bar… (Esc to cancel)' : 'Click 1st bar… (Esc to cancel)')
+      : '+ Cross-Tie (pick 2 bars)';
   }
 
   function round1(v) { return Math.round(v * 10) / 10; }
@@ -328,6 +552,26 @@
     document.getElementById('pt-reset').addEventListener('click', withSelected((col) => {
       resetLayout(col); global.App.Toast.show('Layout reset to automatic placement');
     }));
+    const crossTieBtn = document.getElementById('pt-add-crosstie');
+    if (crossTieBtn) crossTieBtn.addEventListener('click', withSelected((col) => toggleCrossTiePickMode(col)));
+    const drawBtn = document.getElementById('pt-draw-outline');
+    if (drawBtn) drawBtn.addEventListener('click', withSelected((col) => {
+      if (drawState && drawState.colId === col.id) cancelDrawMode();
+      else startDrawMode(col);
+    }));
+    const orthoCheckbox = document.getElementById('pt-ortho');
+    if (orthoCheckbox) orthoCheckbox.addEventListener('change', () => { toolState.ortho = orthoCheckbox.checked; });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (crossTiePick) { crossTiePick = null; updateCrossTieButtonState(); global.App.Toast.show('Cross-tie picking cancelled'); }
+        if (drawState) cancelDrawMode();
+      } else if (drawState && e.key === 'Enter') {
+        finishDrawing();
+      } else if (drawState && e.key === 'Backspace') {
+        e.preventDefault();
+        undoLastPoint();
+      }
+    });
 
     document.getElementById('pt-snap-perimeter').addEventListener('change', (e) => { toolState.snapPerimeter = e.target.checked; });
     document.getElementById('pt-grid-snap').addEventListener('change', (e) => { toolState.gridSnap = e.target.checked; });
@@ -507,7 +751,7 @@
     initPanZoom();
     initPlacementTools();
     applyTransform();
-    bus.on('state:selected', render);
+    bus.on('state:selected', () => { crossTiePick = null; drawState = null; render(); });
     bus.on('state:changed', render);
     bus.on('state:loaded', render);
     render();

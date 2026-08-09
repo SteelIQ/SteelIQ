@@ -109,7 +109,10 @@
     const { outline, bars } = Geometry.resolveBars(col);
     const centroid = Geometry.polygonCentroid(outline.vertices);
     const cover = col.geometry.clearCover || 40;
-    const tieDia = (col.ties && col.ties.diameter) || 8;
+    if (global.App.ColumnModel && global.App.ColumnModel.normalizeTies) global.App.ColumnModel.normalizeTies(col);
+    const ties = Array.isArray(col.ties) ? col.ties : [];
+    const mainConfig = ties.find((c) => (c.legs || []).some((l) => l.role === 'main'));
+    const tieDia = (mainConfig && mainConfig.diameter) || 8;
 
     const bbox = boundsOf(outline.vertices);
     const svgW = (bbox.w * MM_TO_PX) + 240;
@@ -117,17 +120,51 @@
     const svgRoot = svg('svg', { width: svgW, height: svgH, style: 'overflow:visible;' });
     const group = svg('g', { transform: 'translate(40,40)' });
 
-    // --- Concrete outline + cover + tie outline ------------------------
+    // --- Concrete outline + cover line ----------------------------------
     if (outline.isCircle) {
       const r = outline.circle.r;
       circleAt(group, r, r, r, { fill: 'var(--bg-panel-alt)', stroke: 'var(--text-primary)', 'stroke-width': 2 });
       circleAt(group, r, r, Math.max(0, r - cover), { fill: 'none', stroke: 'var(--annotate)', 'stroke-width': 1, 'stroke-dasharray': '4 3' });
-      circleAt(group, r, r, Math.max(0, r - cover - tieDia / 2), { fill: 'none', stroke: 'var(--text-muted)', 'stroke-width': 1.2 });
     } else {
       group.appendChild(poly(outline.vertices, { fill: 'var(--bg-panel-alt)', stroke: 'var(--text-primary)', 'stroke-width': 2 }));
       group.appendChild(poly(Geometry.offsetPolygon(outline.vertices, Geometry.safeDepth(outline, cover)), { fill: 'none', stroke: 'var(--annotate)', 'stroke-width': 1, 'stroke-dasharray': '4 3' }));
-      group.appendChild(poly(Geometry.offsetPolygon(outline.vertices, Geometry.safeDepth(outline, cover + tieDia / 2)), { fill: 'none', stroke: 'var(--text-muted)', 'stroke-width': 1.2 }));
     }
+
+    // --- Tie legs: every main perimeter hoop + every cross-tie ---------
+    // Each config can have its own diameter, so the "tie line" thickness/
+    // depth is per-leg, not a single fixed value like before. A cross-tie
+    // whose anchor bar no longer resolves (stale reference — calc.js
+    // already surfaces this as a check) is skipped here too, silently in
+    // THIS view since the check list is where it belongs, not a drawing
+    // error.
+    ties.forEach((config) => {
+      const legDia = config.diameter || 8;
+      (config.legs || []).forEach((leg) => {
+        if (leg.role === 'main') {
+          if (outline.isCircle) {
+            const r = outline.circle.r;
+            circleAt(group, r, r, Math.max(0, r - cover - legDia / 2), { fill: 'none', stroke: 'var(--text-muted)', 'stroke-width': 1.2 });
+          } else {
+            group.appendChild(poly(Geometry.offsetPolygon(outline.vertices, Geometry.safeDepth(outline, cover + legDia / 2)), { fill: 'none', stroke: 'var(--text-muted)', 'stroke-width': 1.2 }));
+          }
+        } else if (leg.role === 'cross') {
+          const a = Geometry.resolveTieAnchor(bars, leg.anchorA);
+          const b = Geometry.resolveTieAnchor(bars, leg.anchorB);
+          if (!a || !b) return; // stale — skip drawing, calc.js's check list already flags it
+          const x1 = a.x * MM_TO_PX, y1 = a.y * MM_TO_PX, x2 = b.x * MM_TO_PX, y2 = b.y * MM_TO_PX;
+          group.appendChild(svg('line', {
+            x1, y1, x2, y2, stroke: 'var(--warning)', 'stroke-width': 1.4, 'stroke-dasharray': '3 2',
+          }));
+          // small perpendicular hook ticks at each end, standard cross-
+          // tie drafting convention
+          const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+          const px = -dy / len, py = dx / len; // perpendicular unit vector
+          [[x1, y1], [x2, y2]].forEach(([hx, hy]) => {
+            group.appendChild(svg('line', { x1: hx - px * 4, y1: hy - py * 4, x2: hx + px * 4, y2: hy + py * 4, stroke: 'var(--warning)', 'stroke-width': 1.4 }));
+          });
+        }
+      });
+    });
 
     // --- Overall dimensions --------------------------------------------
     if (outline.isCircle) {

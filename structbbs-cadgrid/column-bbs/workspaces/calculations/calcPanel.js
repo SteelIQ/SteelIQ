@@ -87,20 +87,24 @@
       </div>
 
       <div class="calc-section">
-        <h4>Ties / Stirrups</h4>
+        <h4>Ties / Stirrups <span class="text-muted" style="font-weight:400; text-transform:none; letter-spacing:0;">— ${s.ties.rows.length} leg type(s) across ${col.ties.length} configuration(s)</span></h4>
         <table class="calc-table">
-          <thead><tr><th>Dia</th><th>Count</th><th>Ring Length</th><th>Wt/Tie</th><th>Total</th></tr></thead>
+          <thead><tr><th>Kind</th><th>Dia</th><th>Count</th><th>Cutting Length</th><th>Wt/Tie</th><th>Total</th></tr></thead>
           <tbody>
-            <tr>
-              <td>T${s.ties.tieDia}</td>
-              <td>${s.ties.tieCount}</td>
-              <td>${s.ties.ringLengthMm} mm</td>
-              <td>${fmt(s.ties.weightPerTieKg, 3)} kg</td>
-              <td>${fmt(s.ties.totalKg, 2)} kg</td>
-            </tr>
+            ${s.ties.rows.map((r) => `
+              <tr>
+                <td>${r.kind === 'main' ? 'Main hoop' : 'Cross-tie'}</td>
+                <td>T${r.diameter}</td>
+                <td>${r.tieCount}</td>
+                <td>${r.cuttingLengthMm} mm</td>
+                <td>${fmt(r.weightPerTieKg, 3)} kg</td>
+                <td>${fmt(r.totalKg, 2)} kg</td>
+              </tr>`).join('')}
+            <tr class="calc-table-total"><td colspan="5">Total ties</td><td>${fmt(s.ties.totalKg, 2)} kg</td></tr>
           </tbody>
         </table>
         <div class="field-hint">${s.ties.note}</div>
+        ${s.ties.warnings && s.ties.warnings.length ? `<div class="field-hint text-warning">${s.ties.warnings.map(escapeHtml).join('<br>')}</div>` : ''}
       </div>
 
       <div class="calc-section">

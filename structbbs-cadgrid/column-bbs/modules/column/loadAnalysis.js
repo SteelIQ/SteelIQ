@@ -55,10 +55,13 @@
     });
 
     if (!shearTie.ties.adequate) {
-      const parts = [];
-      if (!shearTie.ties.diameterAdequate) parts.push(`tie diameter ${shearTie.ties.providedDia}mm < required ${shearTie.ties.minTieDia}mm`);
-      if (!shearTie.ties.spacingAdequate) parts.push(`tie spacing ${shearTie.ties.providedSpacing}mm > allowed ${shearTie.ties.maxSpacing}mm`);
-      checks.push({ level: 'danger', message: `Tie detailing fails Cl. 26.5.3.2: ${parts.join('; ')}.` });
+      const parts = shearTie.ties.perConfig.filter((c) => !c.adequate).map((c) => {
+        const bits = [];
+        if (!c.diameterAdequate) bits.push(`diameter ${c.providedDia}mm < required ${shearTie.ties.minTieDia}mm`);
+        if (!c.spacingAdequate) bits.push(`spacing ${c.providedSpacing}mm > allowed ${shearTie.ties.maxSpacing}mm`);
+        return `config ${c.configIndex + 1}: ${bits.join(', ')}`;
+      });
+      checks.push({ level: 'danger', message: `Tie detailing fails Cl. 26.5.3.2 — ${parts.join('; ')}.` });
     }
 
     if (shearTie.confinement) {

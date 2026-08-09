@@ -64,7 +64,7 @@
         { key: 'boundingLength', label: 'Bounding Length', unit: mm, default: 600, min: 150, step: 5 },
         { key: 'boundingWidth', label: 'Bounding Width', unit: mm, default: 600, min: 150, step: 5 },
       ],
-      note: 'Vertex-by-vertex custom outline editing arrives with the drawing engine (Phase 4).',
+      note: 'Use "Draw / Redraw Outline" in the Placement Tools dock on the Cross-Section canvas to draw the actual shape point-by-point — these bounding dimensions are just a placeholder until then.',
     },
   };
 

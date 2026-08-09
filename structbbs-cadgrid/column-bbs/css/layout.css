@@ -264,6 +264,7 @@
   white-space: nowrap;
 }
 .pt-btn:hover { color: var(--text-primary); border-color: var(--border-strong); }
+.pt-btn.active { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
 .pt-btn-full { flex: 1 1 100%; }
 .pt-divider { height: 1px; background: var(--border); margin: 6px 0; }
 .pt-check {

@@ -50,6 +50,7 @@
 
     const typeOptions = Object.keys(ColumnTypes).map((key) => ({ value: key, text: ColumnTypes[key].label }));
     const geoSchema = ColumnTypes[col.type];
+    global.App.ColumnModel.normalizeTies(col); // old saved projects may still have the single-object tie shape
 
     el.innerHTML = `
       <div class="panel-section">
@@ -82,14 +83,9 @@
 
       <div class="panel-section">
         <div class="section-collapse"><h4>Ties / Stirrups</h4></div>
-        ${fieldSelect('Diameter', col.ties.diameter, BAR_DIAMETERS.filter(d => d <= 12), 'ties.diameter')}
-        ${fieldSelect('Shape', col.ties.shape, ['rectangular', 'circular', 'polygon-cross'], 'ties.shape')}
-        <div class="field-row">
-          ${fieldNumber('Spacing (End Zone)', col.ties.spacingEnd, 'mm', null, { min: 25, step: 5, bindKey: 'ties.spacingEnd' })}
-          ${fieldNumber('Spacing (Middle)', col.ties.spacingMiddle, 'mm', null, { min: 25, step: 5, bindKey: 'ties.spacingMiddle' })}
-        </div>
-        ${fieldNumber('End Zone Length', col.ties.endZoneLength, 'mm', null, { min: 100, step: 10, bindKey: 'ties.endZoneLength' })}
-        ${fieldSelect('Hook Angle', col.ties.hook, [{ value: 135, text: '135°' }, { value: 90, text: '90°' }], 'ties.hook')}
+        <div class="field-hint" style="margin-bottom:8px;">Cross-ties are added by picking two bars on the drawing (canvas → Placement Tools → "+ Cross-Tie") — they always attach to Configuration 1 below.</div>
+        <div id="tie-configs">${col.ties.map((cfg, i) => tieConfigRow(cfg, i, col)).join('')}</div>
+        <button class="btn btn-block" id="btn-add-tie-config" style="margin-top:6px;">+ Add Tie Configuration</button>
       </div>
 
       <div class="panel-section">
@@ -126,6 +122,42 @@
           <span><span class="badge badge-neutral">hand-placed</span> positions overridden on the drawing</span>
           <button class="ci-action-btn" data-reset-group="${bar.id}" title="Reset this group to auto layout">↺</button>
         </div>` : ''}
+      </div>`;
+  }
+
+  function tieConfigRow(config, index, col) {
+    const mainLeg = (config.legs || []).find((l) => l.role === 'main');
+    const crossLegs = (config.legs || []).filter((l) => l.role === 'cross');
+    const diamOptions = BAR_DIAMETERS.filter((d) => d <= 12).map((d) => `<option value="${d}" ${d === config.diameter ? 'selected' : ''}>${d}mm</option>`).join('');
+    const hookOptions = [135, 90].map((a) => `<option value="${a}" ${a === config.hook ? 'selected' : ''}>${a}°</option>`).join('');
+    const shapeOptions = mainLeg ? ['rectangular', 'circular'].map((s) => `<option value="${s}" ${s === mainLeg.shape ? 'selected' : ''}>${s}</option>`).join('') : '';
+
+    return `
+      <div data-tie-config-id="${config.id}" style="border:1px solid var(--border); border-radius:var(--radius-md); padding:10px; margin-bottom:8px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+          <span class="field-hint" style="font-weight:600; color:var(--text-secondary); margin:0;">Configuration ${index + 1}</span>
+          ${col.ties.length > 1 ? `<button class="ci-action-btn danger" data-remove-tie-config="${config.id}" title="Remove this configuration">✕</button>` : ''}
+        </div>
+        <div class="field-row">
+          <div class="field"><label>Diameter</label><select data-tie-config-field="diameter">${diamOptions}</select></div>
+          <div class="field"><label>Hook Angle</label><select data-tie-config-field="hook">${hookOptions}</select></div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label>Spacing (End Zone)</label><input type="number" min="25" step="5" value="${config.spacingEnd}" data-tie-config-field="spacingEnd" /></div>
+          <div class="field"><label>Spacing (Middle)</label><input type="number" min="25" step="5" value="${config.spacingMiddle}" data-tie-config-field="spacingMiddle" /></div>
+        </div>
+        <div class="field"><label>End Zone Length</label><input type="number" min="100" step="10" value="${config.endZoneLength}" data-tie-config-field="endZoneLength" /></div>
+        ${mainLeg
+          ? `<div class="field"><label>Main Hoop Shape</label><select data-tie-leg-shape="${mainLeg.id}">${shapeOptions}</select></div>`
+          : `<div class="notice">${infoIcon()}<span>No main perimeter hoop in this configuration — cross-tie legs only.</span></div>`}
+        ${crossLegs.length ? `
+          <div class="field-hint" style="margin-top:8px; margin-bottom:4px;">Cross-ties (${crossLegs.length}):</div>
+          ${crossLegs.map((leg) => `
+            <div style="display:flex; align-items:center; justify-content:space-between; font-size:11px; color:var(--text-secondary); padding:3px 0;">
+              <span>bar …${String(leg.anchorA.groupId || '').slice(-4)}#${leg.anchorA.indexInGroup} ↔ …${String(leg.anchorB.groupId || '').slice(-4)}#${leg.anchorB.indexInGroup}</span>
+              <button class="ci-action-btn danger" data-remove-tie-leg="${leg.id}" data-tie-config="${config.id}" title="Remove this cross-tie">✕</button>
+            </div>`).join('')}
+        ` : ''}
       </div>`;
   }
 
@@ -205,6 +237,76 @@
     if (addBarBtn) addBarBtn.addEventListener('click', () => {
       col.bars.push({ id: global.App.ColumnModel.nextId(), diameter: 12, count: 2, placement: 'middle', manualPositions: null });
       state.updateColumn(col.id, { bars: col.bars });
+      render();
+    });
+
+    // ------------------------------------------------------------ ties
+
+    global.App.ColumnModel.normalizeTies(col);
+
+    root().querySelectorAll('[data-tie-config-field]').forEach((input) => {
+      input.addEventListener('change', () => {
+        const row = input.closest('[data-tie-config-id]');
+        const config = col.ties.find((c) => c.id === row.dataset.tieConfigId);
+        if (!config) return;
+        const field = input.dataset.tieConfigField;
+        if (field === 'diameter' || field === 'hook') {
+          config[field] = Number(input.value);
+        } else {
+          let v = Number(input.value);
+          if (Number.isNaN(v) || v < 25) v = 25;
+          input.value = v;
+          config[field] = v;
+        }
+        state.updateColumn(col.id, { ties: col.ties });
+      });
+    });
+
+    root().querySelectorAll('[data-tie-leg-shape]').forEach((select) => {
+      select.addEventListener('change', () => {
+        const legId = select.dataset.tieLegShape;
+        col.ties.forEach((c) => (c.legs || []).forEach((l) => { if (l.id === legId) l.shape = select.value; }));
+        state.updateColumn(col.id, { ties: col.ties });
+      });
+    });
+
+    root().querySelectorAll('[data-remove-tie-leg]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const config = col.ties.find((c) => c.id === btn.dataset.tieConfig);
+        if (!config) return;
+        config.legs = config.legs.filter((l) => l.id !== btn.dataset.removeTieLeg);
+        state.updateColumn(col.id, { ties: col.ties });
+        render();
+        global.App.Toast.show('Cross-tie removed');
+      });
+    });
+
+    root().querySelectorAll('[data-remove-tie-config]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (col.ties.length <= 1) { global.App.Toast.show('A column needs at least one tie configuration.', { danger: true }); return; }
+        const hasMainElsewhere = col.ties.some((c) => c.id !== btn.dataset.removeTieConfig && (c.legs || []).some((l) => l.role === 'main'));
+        const removing = col.ties.find((c) => c.id === btn.dataset.removeTieConfig);
+        const removingMain = removing && (removing.legs || []).some((l) => l.role === 'main');
+        if (removingMain && !hasMainElsewhere) {
+          global.App.Toast.show('This configuration holds the only main perimeter hoop — add a main hoop elsewhere first.', { danger: true });
+          return;
+        }
+        col.ties = col.ties.filter((c) => c.id !== btn.dataset.removeTieConfig);
+        state.updateColumn(col.id, { ties: col.ties });
+        render();
+      });
+    });
+
+    const addTieConfigBtn = document.getElementById('btn-add-tie-config');
+    if (addTieConfigBtn) addTieConfigBtn.addEventListener('click', () => {
+      // A new configuration starts with NO main leg (a column should only
+      // have one closed perimeter hoop) — it's for a separate cross-tie
+      // diameter/spacing group; add cross-ties to it by first moving them
+      // there, or use it for a rare genuinely-separate hoop if needed.
+      col.ties.push({
+        id: global.App.ColumnModel.nextId(), diameter: 8, spacingMiddle: 150, spacingEnd: 100, endZoneLength: 750, hook: 135, legs: [],
+      });
+      state.updateColumn(col.id, { ties: col.ties });
       render();
     });
 
