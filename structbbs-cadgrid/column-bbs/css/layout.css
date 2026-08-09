@@ -294,6 +294,14 @@
   padding: 20px 24px 40px;
 }
 
+/* ---------- Load Analysis stage ---------- */
+#load-analysis-stage {
+  flex: 1;
+  overflow-y: auto;
+  background: var(--bg-app);
+  padding: 20px 24px 40px;
+}
+
 /* ---------- BBS Schedule stage (Phase 7) ---------- */
 #bbs-stage {
   flex: 1;

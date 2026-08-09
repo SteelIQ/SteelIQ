@@ -12,6 +12,7 @@
     const stages = {
       'cross-section': document.getElementById('canvas-stage'),
       'calculations': document.getElementById('calc-stage'),
+      'load-analysis': document.getElementById('load-analysis-stage'),
       'bbs': document.getElementById('bbs-stage'),
       'report': document.getElementById('report-stage'),
     };
@@ -27,6 +28,7 @@
           if (stages[key]) stages[key].style.display = (key === tab.dataset.tab) ? '' : 'none';
         });
         if (tab.dataset.tab === 'calculations') App.CalcPanel.render();
+        if (tab.dataset.tab === 'load-analysis') App.LoadAnalysisPanel.render();
         if (tab.dataset.tab === 'bbs') App.BbsPanel.render();
         if (tab.dataset.tab === 'report') App.ReportPanel.render();
       });
@@ -44,6 +46,7 @@
       { title: 'Development length, lap length, anchorage, BBS', desc: 'Ld/lap per IS 456 bond-stress method, hook length, bend deduction, real BBS cutting length, IS 13920 no-lap zone.', state: 'done' },
       { title: 'PDF & Excel export', desc: 'Themed per-column PDF pages (drawing, tables, checks) + full project summary; one Excel sheet per column + a summary sheet.', state: 'done' },
       { title: 'Final polish, testing, optimization', desc: 'Fixed a real inset-geometry inversion bug, input validation clamps, an in-repo Node test suite, accessibility labels, search debounce.', state: 'done' },
+      { title: 'Load Analysis engine (Phases A–E)', desc: 'Section properties (centroid/I/Z/orientation), member conditions (K-factors, slenderness), load combinations per code, full P-M interaction diagram, shear/tie/confinement checks, BBS integration — plus the Load Analysis workspace tab, diagram, and PDF export.', state: 'done' },
     ];
     const el = document.getElementById('roadmap-list');
     el.innerHTML = phases.map((p, i) => `
@@ -69,6 +72,7 @@
     App.StatusBar.init();
     App.Canvas.init();
     App.CalcPanel.init();
+    App.LoadAnalysisPanel.init();
     App.BbsPanel.init();
     App.ReportPanel.init();
 
