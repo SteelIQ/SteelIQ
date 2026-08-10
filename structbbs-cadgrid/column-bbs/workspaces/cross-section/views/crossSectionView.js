@@ -25,6 +25,20 @@
  * Add a new view by creating a sibling file here (e.g. elevationView.js)
  * exposing its own `App.Views.<Name>.build(col, opts)` — it does not
  * need to touch this file or canvas.js's pan/zoom/HUD code at all.
+ *
+ * -------------------------------------------------------------------
+ * VISUAL UPGRADE (this revision): concrete hatch fill, rounded tie
+ * corners with a drawn hook tail, hook-style cross-tie ends, a full
+ * per-gap bar-spacing dimension chain, and a cover leader — all built
+ * from data this module already had (or that Geometry/SectionProperties
+ * already compute). NONE of this assumes a tie "path"/hook-side data
+ * model yet — that's deliberately deferred (see column.js's tie
+ * schema notes) until the custom-tie authoring tool lands. Every hook
+ * drawn here is a generic, visually-plausible hook at a fixed corner —
+ * not yet tied to a real per-instance hookSide/hookCorner field. When
+ * that field exists, swap the two `pickHookCorner()` /
+ * `crossTieHookSign()` heuristics below for real data with no other
+ * changes needed elsewhere in this file.
  */
 (function (global) {
   'use strict';
@@ -63,6 +77,89 @@
     group.appendChild(svg('circle', Object.assign({ cx: cx * MM_TO_PX, cy: cy * MM_TO_PX, r: r * MM_TO_PX }, attrs)));
   }
 
+  // ------------------------------------------------------- vector micro-helpers
+  // (px space) — kept tiny and local; this file has no other geometry math
+  // beyond what Geometry already exports, so these stay private to drawing
+  // concerns only (corner rounding, hook stub direction).
+
+  function vsub(a, b) { return { x: a.x - b.x, y: a.y - b.y }; }
+  function vadd(a, b) { return { x: a.x + b.x, y: a.y + b.y }; }
+  function vscale(a, s) { return { x: a.x * s, y: a.y * s }; }
+  function vlen(a) { return Math.hypot(a.x, a.y) || 1; }
+  function vnorm(a) { const l = vlen(a); return { x: a.x / l, y: a.y / l }; }
+  function vdist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+  /**
+   * A polygon path (px space, already-converted points) with every corner
+   * softened by a quadratic-bezier "corner cut" of radius rPx — visually
+   * a rounded corner, without needing true arc-sweep direction (which
+   * would have to know convex vs. concave per corner for L/T shapes).
+   * This is what makes the tie ring read as bent rebar instead of a
+   * machined steel frame.
+   */
+  function roundedPolyPathPx(pointsPx, rPx) {
+    const n = pointsPx.length;
+    if (n < 3) return '';
+    let d = '';
+    for (let i = 0; i < n; i++) {
+      const prev = pointsPx[(i - 1 + n) % n];
+      const cur = pointsPx[i];
+      const next = pointsPx[(i + 1) % n];
+      const toPrev = vnorm(vsub(prev, cur));
+      const toNext = vnorm(vsub(next, cur));
+      const rr = Math.max(0, Math.min(rPx, vdist(prev, cur) * 0.4, vdist(cur, next) * 0.4));
+      const p1 = vadd(cur, vscale(toPrev, rr));
+      const p2 = vadd(cur, vscale(toNext, rr));
+      d += (i === 0 ? `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} ` : `L ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} `);
+      d += `Q ${cur.x.toFixed(2)} ${cur.y.toFixed(2)} ${p2.x.toFixed(2)} ${p2.y.toFixed(2)} `;
+    }
+    return d + 'Z';
+  }
+
+  /** Pick which edge gets the drawn hook tail: the longest edge, so the
+   *  hook sits on a real, visually stable face rather than an arbitrary
+   *  short one. Placeholder heuristic — swap for a real hookCorner field
+   *  once the tie-authoring schema lands (see file header). */
+  function pickHookEdgeIndex(verticesMm) {
+    const n = verticesMm.length;
+    let bestIdx = 0, bestLen = -1;
+    for (let i = 0; i < n; i++) {
+      const a = verticesMm[i], b = verticesMm[(i + 1) % n];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len > bestLen) { bestLen = len; bestIdx = i; }
+    }
+    return bestIdx;
+  }
+
+  /** Short bent hook tail at the MIDPOINT of a ring edge (deliberately not
+   *  a corner — corners are already busy with bar-mark leaders/badges, and
+   *  real detailing usually laps a tie's free ends away from a corner
+   *  anyway, not through it). A small kink along the edge, then a kick
+   *  outward (away from the section centroid) at the given hook angle.
+   *  Drawn ON TOP of the closed ring (so the ring stays a simple closed
+   *  path) — a purely additive visual cue, matching the "generic hook
+   *  glyph" note in the file header rather than a literal open/closed
+   *  polygon edit. */
+  function addTieHookAtEdgeMid(group, verticesPx, edgeIdx, hookAngleDeg, tailLenPx, strokeAttrs, centroidPx) {
+    const n = verticesPx.length;
+    const a = verticesPx[edgeIdx];
+    const b = verticesPx[(edgeIdx + 1) % n];
+    const mid = vscale(vadd(a, b), 0.5);
+    const edgeDir = vnorm(vsub(b, a));
+    const outward = vnorm(vsub(mid, centroidPx));
+    const rad = ((180 - hookAngleDeg) * Math.PI) / 180;
+    const kick = {
+      x: edgeDir.x * Math.cos(rad) - outward.x * Math.sin(rad),
+      y: edgeDir.y * Math.cos(rad) - outward.y * Math.sin(rad),
+    };
+    const start = vadd(mid, vscale(edgeDir, tailLenPx * 0.7));
+    const tip = vadd(start, vscale(vnorm(kick), tailLenPx));
+    group.appendChild(svg('path', Object.assign({
+      d: `M ${mid.x.toFixed(2)} ${mid.y.toFixed(2)} L ${start.x.toFixed(2)} ${start.y.toFixed(2)} L ${tip.x.toFixed(2)} ${tip.y.toFixed(2)}`,
+      fill: 'none',
+    }, strokeAttrs)));
+  }
+
   function addDim(group, x, y, length, text, vertical) {
     const g = svg('g', {});
     const a1 = vertical ? { x1: x - 4, y1: y, x2: x + 4, y2: y } : { x1: x, y1: y - 4, x2: x, y2: y + 4 };
@@ -77,11 +174,69 @@
     group.appendChild(g);
   }
 
+  /** Small in-line dimension between two adjacent points (px), used for
+   *  the per-gap bar-spacing chain — arrows + a label sitting just off the
+   *  midpoint, offset perpendicular to the gap so it never overlaps the
+   *  bars themselves. */
+  function addGapDim(group, p1, p2, label, offsetPx) {
+    const dir = vnorm(vsub(p2, p1));
+    const perp = { x: -dir.y, y: dir.x };
+    const o1 = vadd(p1, vscale(perp, offsetPx));
+    const o2 = vadd(p2, vscale(perp, offsetPx));
+    const g = svg('g', {});
+    g.appendChild(svg('line', { x1: o1.x, y1: o1.y, x2: o2.x, y2: o2.y, stroke: 'var(--annotate)', 'stroke-width': 0.75 }));
+    [[p1, o1], [p2, o2]].forEach(([p, o]) => {
+      g.appendChild(svg('line', { x1: p.x, y1: p.y, x2: o.x, y2: o.y, stroke: 'var(--annotate)', 'stroke-width': 0.5, 'stroke-dasharray': '2 2' }));
+    });
+    const mid = vadd(o1, vscale(vsub(o2, o1), 0.5));
+    const t = svg('text', {
+      x: mid.x, y: mid.y - 3, fill: 'var(--annotate)', 'font-size': 9, 'text-anchor': 'middle', 'font-family': 'var(--font-mono)',
+    });
+    t.textContent = label;
+    g.appendChild(t);
+    group.appendChild(g);
+  }
+
   function addCentroid(group, cx, cy) {
     const g = svg('g', { stroke: 'var(--danger)', 'stroke-width': 1 });
     g.appendChild(svg('line', { x1: cx - 7, y1: cy, x2: cx + 7, y2: cy }));
     g.appendChild(svg('line', { x1: cx, y1: cy - 7, x2: cx, y2: cy + 7 }));
     group.appendChild(g);
+  }
+
+  // -------------------------------------------------------------- defs / fills
+
+  /** Concrete-in-section hatch + per-diameter bar gradients, scoped to a
+   *  unique id prefix per drawing (multiple cross-sections can be on one
+   *  page — e.g. the column list, or a PDF sheet — so ids must not
+   *  collide). Returns the ids to fill with. */
+  function buildDefs(svgRoot, idPrefix, diametersPresent) {
+    const defs = svg('defs', {});
+
+    const hatchId = `${idPrefix}-hatch`;
+    const pattern = svg('pattern', {
+      id: hatchId, width: 6, height: 6, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)',
+    });
+    pattern.appendChild(svg('rect', { width: 6, height: 6, fill: 'var(--bg-panel-alt)' }));
+    pattern.appendChild(svg('line', { x1: 0, y1: 0, x2: 0, y2: 6, stroke: 'var(--border)', 'stroke-width': 1, opacity: 0.55 }));
+    defs.appendChild(pattern);
+
+    const gradientIds = {};
+    diametersPresent.forEach((d) => {
+      const key = nearestBarColorKey(d);
+      if (gradientIds[key]) return;
+      const gid = `${idPrefix}-bar-${key}`;
+      gradientIds[key] = gid;
+      const grad = svg('radialGradient', { id: gid, cx: '35%', cy: '35%', r: '75%' });
+      const stop1 = svg('stop', { offset: '0%' }); stop1.setAttribute('stop-color', 'white'); stop1.setAttribute('stop-opacity', '0.55');
+      const stop2 = svg('stop', { offset: '35%' }); stop2.setAttribute('stop-color', `var(--bar-${key})`); stop2.setAttribute('stop-opacity', '1');
+      const stop3 = svg('stop', { offset: '100%' }); stop3.setAttribute('stop-color', 'black'); stop3.setAttribute('stop-opacity', '0.28');
+      [stop1, stop2, stop3].forEach((s) => grad.appendChild(s));
+      defs.appendChild(grad);
+    });
+
+    svgRoot.appendChild(defs);
+    return { hatchId, gradientIds };
   }
 
   // ------------------------------------------------------------------- build
@@ -106,27 +261,34 @@
     const selectedBarKey = opts.selectedBarKey || null;
     const onBarElement = typeof opts.onBarElement === 'function' ? opts.onBarElement : null;
 
-    const { outline, bars } = Geometry.resolveBars(col);
+    const { outline, bars, edgeMap } = Geometry.resolveBars(col);
     const centroid = Geometry.polygonCentroid(outline.vertices);
     const cover = col.geometry.clearCover || 40;
     if (global.App.ColumnModel && global.App.ColumnModel.normalizeTies) global.App.ColumnModel.normalizeTies(col);
     const ties = Array.isArray(col.ties) ? col.ties : [];
     const mainConfig = ties.find((c) => (c.legs || []).some((l) => l.role === 'main'));
     const tieDia = (mainConfig && mainConfig.diameter) || 8;
+    const hookAngle = (mainConfig && mainConfig.hook) || 135;
 
     const bbox = boundsOf(outline.vertices);
     const svgW = (bbox.w * MM_TO_PX) + 240;
     const svgH = (bbox.h * MM_TO_PX) + 220;
     const svgRoot = svg('svg', { width: svgW, height: svgH, style: 'overflow:visible;' });
+
+    const idPrefix = `xs-${col.id}`;
+    const diametersPresent = bars.map((b) => b.diameter);
+    if (tieDia) diametersPresent.push(tieDia);
+    const { hatchId, gradientIds } = buildDefs(svgRoot, idPrefix, diametersPresent);
+
     const group = svg('g', { transform: 'translate(40,40)' });
 
-    // --- Concrete outline + cover line ----------------------------------
+    // --- Concrete outline (hatched section-cut fill) + cover line ------
     if (outline.isCircle) {
       const r = outline.circle.r;
-      circleAt(group, r, r, r, { fill: 'var(--bg-panel-alt)', stroke: 'var(--text-primary)', 'stroke-width': 2 });
+      circleAt(group, r, r, r, { fill: `url(#${hatchId})`, stroke: 'var(--text-primary)', 'stroke-width': 2.5 });
       circleAt(group, r, r, Math.max(0, r - cover), { fill: 'none', stroke: 'var(--annotate)', 'stroke-width': 1, 'stroke-dasharray': '4 3' });
     } else {
-      group.appendChild(poly(outline.vertices, { fill: 'var(--bg-panel-alt)', stroke: 'var(--text-primary)', 'stroke-width': 2 }));
+      group.appendChild(poly(outline.vertices, { fill: `url(#${hatchId})`, stroke: 'var(--text-primary)', 'stroke-width': 2.5 }));
       group.appendChild(poly(Geometry.offsetPolygon(outline.vertices, Geometry.safeDepth(outline, cover)), { fill: 'none', stroke: 'var(--annotate)', 'stroke-width': 1, 'stroke-dasharray': '4 3' }));
     }
 
@@ -137,15 +299,37 @@
     // already surfaces this as a check) is skipped here too, silently in
     // THIS view since the check list is where it belongs, not a drawing
     // error.
+    //
+    // Corners are rounded (real ties bend around a finite radius, they
+    // don't mitre like a machined frame) and the main hoop gets a drawn
+    // hook tail at its longest edge — see file header for why this is a
+    // generic visual glyph for now, not yet driven by a stored hook side.
     ties.forEach((config) => {
       const legDia = config.diameter || 8;
+      const legHookDeg = config.hook || 135;
       (config.legs || []).forEach((leg) => {
         if (leg.role === 'main') {
+          const tieStroke = { fill: 'none', stroke: 'var(--text-muted)', 'stroke-width': 1.6 };
+          const bendRadiusPx = Math.max(3, legDia * 2 * MM_TO_PX); // ~2x tie dia, standard minimum bend — drawing heuristic, see file header
           if (outline.isCircle) {
             const r = outline.circle.r;
-            circleAt(group, r, r, Math.max(0, r - cover - legDia / 2), { fill: 'none', stroke: 'var(--text-muted)', 'stroke-width': 1.2 });
+            circleAt(group, r, r, Math.max(0, r - cover - legDia / 2), tieStroke);
+            // Hook tail on a circular tie: a short radial kick near the
+            // top of the ring — there's no "edge" to hang it off, so this
+            // is drawn directly rather than via addTieHook (which needs
+            // polygon vertices).
+            const ringR = Math.max(0, r - cover - legDia / 2);
+            const hookBase = { x: r * MM_TO_PX, y: (r - ringR) * MM_TO_PX };
+            const tip = { x: hookBase.x + bendRadiusPx * 1.6, y: hookBase.y - bendRadiusPx * 0.6 };
+            group.appendChild(svg('line', { x1: hookBase.x, y1: hookBase.y, x2: tip.x, y2: tip.y, stroke: 'var(--text-muted)', 'stroke-width': 1.6 }));
           } else {
-            group.appendChild(poly(Geometry.offsetPolygon(outline.vertices, Geometry.safeDepth(outline, cover + legDia / 2)), { fill: 'none', stroke: 'var(--text-muted)', 'stroke-width': 1.2 }));
+            const ringVerticesMm = Geometry.offsetPolygon(outline.vertices, Geometry.safeDepth(outline, cover + legDia / 2));
+            const ringVerticesPx = ringVerticesMm.map((v) => ({ x: v.x * MM_TO_PX, y: v.y * MM_TO_PX }));
+            const path = roundedPolyPathPx(ringVerticesPx, bendRadiusPx);
+            group.appendChild(svg('path', Object.assign({ d: path }, tieStroke)));
+            const hookEdgeIdx = pickHookEdgeIndex(ringVerticesMm);
+            const centroidPx = { x: centroid.x * MM_TO_PX, y: centroid.y * MM_TO_PX };
+            addTieHookAtEdgeMid(group, ringVerticesPx, hookEdgeIdx, legHookDeg, Math.max(7, legDia * 3.2 * MM_TO_PX), { stroke: 'var(--text-muted)', 'stroke-width': 1.6 }, centroidPx);
           }
         } else if (leg.role === 'cross') {
           const a = Geometry.resolveTieAnchor(bars, leg.anchorA);
@@ -153,14 +337,28 @@
           if (!a || !b) return; // stale — skip drawing, calc.js's check list already flags it
           const x1 = a.x * MM_TO_PX, y1 = a.y * MM_TO_PX, x2 = b.x * MM_TO_PX, y2 = b.y * MM_TO_PX;
           group.appendChild(svg('line', {
-            x1, y1, x2, y2, stroke: 'var(--warning)', 'stroke-width': 1.4, 'stroke-dasharray': '3 2',
+            x1, y1, x2, y2, stroke: 'var(--warning)', 'stroke-width': 1.5, 'stroke-dasharray': '3 2',
           }));
-          // small perpendicular hook ticks at each end, standard cross-
-          // tie drafting convention
+          // Hook-style ends instead of plain perpendicular ticks: a short
+          // stub bent at the config's hook angle, alternating 135°/90°
+          // between the two ends (standard cross-tie drafting practice —
+          // real "which end gets which angle" will come from a stored
+          // hookA/hookB field once the tie-authoring schema lands).
           const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
-          const px = -dy / len, py = dx / len; // perpendicular unit vector
-          [[x1, y1], [x2, y2]].forEach(([hx, hy]) => {
-            group.appendChild(svg('line', { x1: hx - px * 4, y1: hy - py * 4, x2: hx + px * 4, y2: hy + py * 4, stroke: 'var(--warning)', 'stroke-width': 1.4 }));
+          const dir = { x: dx / len, y: dy / len };
+          const perp = { x: -dir.y, y: dir.x };
+          const stubLen = Math.max(5, legDia * 2.5 * MM_TO_PX);
+          [
+            { pt: { x: x1, y: y1 }, along: dir, angle: legHookDeg },
+            { pt: { x: x2, y: y2 }, along: { x: -dir.x, y: -dir.y }, angle: legHookDeg === 135 ? 90 : 135 },
+          ].forEach(({ pt, along, angle }) => {
+            const rad = ((180 - angle) * Math.PI) / 180;
+            const kick = {
+              x: along.x * Math.cos(rad) - perp.x * Math.sin(rad),
+              y: along.y * Math.cos(rad) - perp.y * Math.sin(rad),
+            };
+            const tip = vadd(pt, vscale(vnorm(kick), stubLen));
+            group.appendChild(svg('line', { x1: pt.x, y1: pt.y, x2: tip.x, y2: tip.y, stroke: 'var(--warning)', 'stroke-width': 1.5 }));
           });
         }
       });
@@ -177,7 +375,7 @@
     // --- Centroid --------------------------------------------------------
     addCentroid(group, centroid.x * MM_TO_PX, centroid.y * MM_TO_PX);
 
-    // --- Bars -------------------------------------------------------------
+    // --- Bars (radial gradient fill for a subtle rolled-steel look) -----
     const barsLayer = svg('g', { id: 'bars-layer' });
     bars.forEach((bar) => {
       const key = `${bar.groupId}:${bar.indexInGroup}`;
@@ -185,12 +383,13 @@
       const r = Math.max(2.4, (bar.diameter / 2) * MM_TO_PX);
       const colorKey = nearestBarColorKey(bar.diameter);
       const isSelected = interactive && key === selectedBarKey;
+      const fillUrl = gradientIds[colorKey] ? `url(#${gradientIds[colorKey]})` : `var(--bar-${colorKey})`;
 
       const wrap = svg('g', { 'data-bar-key': key, style: interactive ? 'cursor:grab;' : '' });
       wrap.appendChild(svg('circle', { cx: px, cy: py, r: r + 5, fill: 'transparent' }));
       wrap.appendChild(svg('circle', {
         cx: px, cy: py, r,
-        fill: `var(--bar-${colorKey})`,
+        fill: fillUrl,
         stroke: isSelected ? 'var(--accent)' : 'var(--bg-canvas)',
         'stroke-width': isSelected ? 2.5 : 1,
       }));
@@ -209,20 +408,44 @@
     });
     group.appendChild(barsLayer);
 
-    // --- Spacing annotation (first gap per group, to avoid clutter) -----
-    const seenGroup = new Set();
-    bars.forEach((bar) => {
-      if (bar.spacingToNext == null || seenGroup.has(bar.groupId)) return;
-      seenGroup.add(bar.groupId);
-      const groupBars = bars.filter((b) => b.groupId === bar.groupId);
-      const nextBar = groupBars[bar.indexInGroup + 1];
-      if (!nextBar) return;
-      const mx = ((bar.x + nextBar.x) / 2) * MM_TO_PX;
-      const my = ((bar.y + nextBar.y) / 2) * MM_TO_PX;
-      const t = svg('text', { x: mx, y: my - 6, 'font-size': 9.5, fill: 'var(--annotate)', 'text-anchor': 'middle', 'font-family': 'var(--font-mono)' });
-      t.textContent = `${bar.spacingToNext}`;
-      group.appendChild(t);
+    // --- Bar-spacing dimension chain: every gap, not just the first -----
+    // Uses Geometry.resolveBars()'s already-computed spacingToNext for
+    // every consecutive pair in a group — a real compound dimension line
+    // along each row/ring, not a single sampled label.
+    const byGroupForDims = {};
+    bars.forEach((b) => { (byGroupForDims[b.groupId] = byGroupForDims[b.groupId] || []).push(b); });
+    Object.values(byGroupForDims).forEach((groupBars) => {
+      groupBars.sort((a, b) => a.indexInGroup - b.indexInGroup);
+      groupBars.forEach((bar, i) => {
+        const nextBar = groupBars[i + 1];
+        if (!nextBar || bar.spacingToNext == null) return;
+        const p1 = { x: bar.x * MM_TO_PX, y: bar.y * MM_TO_PX };
+        const p2 = { x: nextBar.x * MM_TO_PX, y: nextBar.y * MM_TO_PX };
+        // offset the dimension line outward, away from the section
+        // centroid, so it never crosses into the concrete/bars
+        const away = vnorm(vsub(vadd(p1, p2), { x: (centroid.x * MM_TO_PX) * 2, y: (centroid.y * MM_TO_PX) * 2 }));
+        addGapDim(group, p1, p2, `${bar.spacingToNext}`, 17 * Math.sign(away.x + away.y || 1));
+      });
     });
+
+    // --- Cover leader: nominal cover called out at one bar, so the ------
+    // dashed cover line above has an actual number attached to it, not
+    // just an implied gap.
+    if (bars.length) {
+      const refBar = bars[0];
+      const nearest = outline.isCircle
+        ? Geometry.nearestPointOnCircle(refBar, outline.circle.cx, outline.circle.cy, outline.circle.r)
+        : Geometry.nearestPointOnPolygon(refBar, outline.vertices);
+      const p1 = { x: nearest.x * MM_TO_PX, y: nearest.y * MM_TO_PX };
+      const p2 = { x: refBar.x * MM_TO_PX, y: refBar.y * MM_TO_PX };
+      const g = svg('g', {});
+      g.appendChild(svg('line', { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, stroke: 'var(--accent)', 'stroke-width': 1, 'stroke-dasharray': '2 2' }));
+      const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+      const t = svg('text', { x: mid.x + 8, y: mid.y - 4, fill: 'var(--accent)', 'font-size': 9.5, 'font-family': 'var(--font-mono)' });
+      t.textContent = `cover ${cover}mm`;
+      g.appendChild(t);
+      group.appendChild(g);
+    }
 
     // --- Bar-mark leader lines + badges (first bar of each group) -------
     const markedGroups = new Set();

@@ -1,13 +1,43 @@
 /**
- * Canvas — CAD Detailing Engine & Interactive Placement Editor
+ * Canvas — workspaces/cross-section/canvas.js
  * -----------------------------------------------------------------------
- * Real-scale SVG visualization engine featuring:
- *   - Architectural material hatching for concrete cross-sections
- *   - Filleted stirrup bends with true bend radii
- *   - Overlapping 135°/90° seismic stirrup hooks wrapping corner rebar
- *   - Architectural dimension lines with 45° slash ticks
- *   - Drag-and-drop rebar placement, perimeter snapping, mirror, and rotate
- *   - SVG/PNG drawing export pipeline
+ * Orchestrator for the Cross-Section workspace: owns pan/zoom, the drag/
+ * hover/select interaction on bars, the Placement Tools (mirror/rotate/
+ * reset/snap toggles), export, and keeping the CAD grid (libs/cadGrid.js
+ * + libs/cadViewport.js) in sync with the camera. The actual drawing —
+ * what a column's cross-section looks like — lives in
+ * views/crossSectionView.js; this file never builds SVG geometry itself,
+ * it calls that view and wires interaction onto what it returns.
+ *
+ * Phase 4 gave every bar a correct *automatic* position. Phase 5 lets the
+ * engineer grab any bar and drag it, with:
+ *   - snap-to-perimeter (default on): the bar is constrained to its own
+ *     group's rebar ring (cover + tie + bar radius from the face) —
+ *     physically what a real cage allows — via Geometry.snapToRing.
+ *   - grid snap (optional): rounds the committed position to 5mm.
+ *   - symmetric drag (optional): moving one bar also moves its
+ *     index-mirrored partner in the same group (i ↔ count-1-i) reflected
+ *     across the vertical centerline, so symmetric layouts stay symmetric.
+ *   - whole-layout Mirror / Rotate / Reset-to-auto, which bake the
+ *     column's *current* effective positions (auto or already-hand-
+ *     placed) through a transform and store the result as manual
+ *     overrides on every group.
+ *
+ * A drag never touches App.state until pointerup — intermediate frames
+ * are drawn by directly moving the affected <circle> elements, and the
+ * single committed position is what goes through state.updateColumn
+ * (one undo step per drag, not one per pixel).
+ *
+ * CAD grid: this stage still owns its own pan/zoom of #canvas-viewport
+ * (that hasn't changed) — App.CadGrid runs in 'grid-only' mode purely as
+ * a background layer that's told the current camera via
+ * App.CadGrid.updateView(scale, panX, panY, originX, originY) every time
+ * it changes. The origin is placed at the bottom-left of whatever column
+ * is currently drawn, so the column sits in the positive-X/positive-Y
+ * quadrant — i.e. up and to the right of the origin marker — matching
+ * standard engineering-drawing convention (cadViewport.js's own
+ * screenToWorld already treats "up" as positive Y; this just decides
+ * *where* that origin sits on screen).
  */
 (function (global) {
   'use strict';
@@ -15,6 +45,9 @@
   const state = global.App.state;
   const bus = global.App.bus;
   const Geometry = global.App.Geometry;
+  const View = global.App.Views.CrossSection;
+  const MM_TO_PX = View.MM_TO_PX;
+  const nearestBarColorKey = View.nearestBarColorKey;
 
   const stage = () => document.getElementById('canvas-stage');
   const viewport = () => document.getElementById('canvas-viewport');
@@ -23,25 +56,18 @@
 
   let scale = 1, panX = 60, panY = 40;
   let selectedBarKey = null;
+  let crossTiePick = null; // { colId, anchorA: {groupId, indexInGroup} | null } while "+ Cross-Tie" pick mode is active
   let dragState = null;
+  let drawState = null; // { colId, points: [{x,y}] } while drawing/redrawing a custom outline
+  let lastContentHeightPx = 0; // bottom of the currently-drawn column, in local (unscaled) px — used to anchor the grid origin
 
-  const toolState = { snapPerimeter: true, gridSnap: false, symmetricDrag: false };
-
-  // 1mm = 0.42px before user zoom
-  const MM_TO_PX = 0.42;
+  const toolState = { snapPerimeter: true, gridSnap: false, symmetricDrag: false, ortho: false };
 
   // ---------------------------------------------------------------- pan/zoom
 
-function applyTransform() {
-    // 1. Transform the SVG shapes
+  function applyTransform() {
     viewport().style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
-    
-    // 2. Tell the grid to redraw using the exact same matrix
-    if (global.App.CadGrid) {
-       // Note: Depending on your cadViewport implementation, you might need to 
-       // adjust originX and originY to match the center of the zoom.
-       global.App.CadGrid.updateView(scale, panX, panY, 0, 0); 
-    }
+    syncGrid();
   }
 
   function zoomBy(factor, center) {
@@ -56,6 +82,18 @@ function applyTransform() {
 
   function resetView() { scale = 1; panX = 60; panY = 40; applyTransform(); }
 
+  /** Pushes the current camera + a content-anchored origin into the CAD
+   *  grid (libs/cadGrid.js -> libs/cadViewport.js, 'grid-only' mode). The
+   *  origin sits at the bottom-left of the drawn column (local px, before
+   *  scale/pan) so the column occupies the positive quadrant — up and to
+   *  the right of the origin marker. */
+  function syncGrid() {
+    if (!global.App.CadGrid) return;
+    const originLocalX = 40; // matches the view's <g transform="translate(40,40)"> left margin
+    const originLocalY = 40 + lastContentHeightPx; // bottom edge of the concrete outline
+    global.App.CadGrid.updateView(scale, panX, panY, originLocalX, originLocalY);
+  }
+
   function initPanZoom() {
     const stageEl = stage();
     let panning = false, lastX = 0, lastY = 0, movedSinceDown = false;
@@ -67,58 +105,45 @@ function applyTransform() {
     }, { passive: false });
 
     stageEl.addEventListener('pointerdown', (e) => {
+      // Bar drags stopPropagation() before this ever fires — see wireBarInteraction().
       if (e.target.closest('.hud-btn') || e.target.closest('.mark-legend-dock') || e.target.closest('.placement-tools-dock')) return;
-      panning = true;
-      movedSinceDown = false;
-      lastX = e.clientX;
-      lastY = e.clientY;
+      panning = true; movedSinceDown = false; lastX = e.clientX; lastY = e.clientY;
       viewport().classList.add('panning');
     });
-
     window.addEventListener('pointermove', (e) => {
-      if (panning) {
-        if (Math.abs(e.clientX - lastX) > 2 || Math.abs(e.clientY - lastY) > 2) movedSinceDown = true;
-        panX += (e.clientX - lastX);
-        panY += (e.clientY - lastY);
-        lastX = e.clientX;
-        lastY = e.clientY;
-        applyTransform();
-      }
-
-      if (global.App.CadGrid) {
-        const rect = stageEl.getBoundingClientRect();
-        const isOverStage = (
-          e.clientX >= rect.left &&
-          e.clientX <= rect.right &&
-          e.clientY >= rect.top &&
-          e.clientY <= rect.bottom
-        );
-
-        if (isOverStage) {
-          const localX = e.clientX - rect.left;
-          const localY = e.clientY - rect.top;
-          const worldX = (localX - panX) / (scale * MM_TO_PX);
-          const worldY = (panY - localY) / (scale * MM_TO_PX);
-          global.App.CadGrid.setCursor({ x: worldX, y: worldY });
-        } else {
-          global.App.CadGrid.clearCursor();
-        }
-      }
+      if (!panning) return;
+      if (Math.abs(e.clientX - lastX) > 2 || Math.abs(e.clientY - lastY) > 2) movedSinceDown = true;
+      panX += (e.clientX - lastX); panY += (e.clientY - lastY);
+      lastX = e.clientX; lastY = e.clientY;
+      applyTransform();
     });
-
     window.addEventListener('pointerup', (e) => {
       const wasPanning = panning;
       panning = false;
       viewport().classList.remove('panning');
       if (wasPanning && !movedSinceDown && !e.target.closest('[data-bar-key]')) {
-        selectedBarKey = null;
-        render();
+        if (drawState) {
+          handleDrawClick(e);
+        } else {
+          selectedBarKey = null;
+          render();
+        }
       }
     });
-
-    stageEl.addEventListener('pointerleave', () => {
-      if (global.App.CadGrid) global.App.CadGrid.clearCursor();
+    stageEl.addEventListener('dblclick', (e) => { if (drawState) finishDrawing(); });
+    stageEl.addEventListener('pointermove', (e) => {
+      if (!drawState) return;
+      updateRubberBand(applySnapAndOrtho(screenToMm(e.clientX, e.clientY), drawState.points));
     });
+
+    // Live world-coordinate readout in the CAD grid's HUD, following the
+    // same up-is-positive / origin-at-column-base convention as syncGrid().
+    stageEl.addEventListener('pointermove', (e) => {
+      if (!global.App.CadGrid) return;
+      const rect = stageEl.getBoundingClientRect();
+      global.App.CadGrid.setCursor(global.App.CadGrid.screenToWorld(e.clientX - rect.left, e.clientY - rect.top));
+    });
+    stageEl.addEventListener('pointerleave', () => { if (global.App.CadGrid) global.App.CadGrid.clearCursor(); });
 
     document.getElementById('hud-zoom-in').addEventListener('click', () => zoomBy(1.2));
     document.getElementById('hud-zoom-out').addEventListener('click', () => zoomBy(0.83));
@@ -127,422 +152,185 @@ function applyTransform() {
     document.getElementById('hud-export-png').addEventListener('click', () => exportDrawing('png'));
   }
 
-  // -------------------------------------------------------------- svg helpers
+  // ------------------------------------------------------------ custom draw
 
-  function svg(tag, attrs) {
-    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    Object.keys(attrs || {}).forEach((k) => el.setAttribute(k, attrs[k]));
-    return el;
+  /** Screen (client) coords -> mm, inverting the pan/zoom transform AND
+   *  the view's own internal <g transform="translate(40,40)"> margin —
+   *  same MM_TO_PX scale crossSectionView.js draws with, so a placed
+   *  point lines up exactly under the cursor. */
+  function screenToMm(clientX, clientY) {
+    const rect = stage().getBoundingClientRect();
+    const localPxX = (clientX - rect.left - panX) / scale - 40;
+    const localPxY = (clientY - rect.top - panY) / scale - 40;
+    return { x: localPxX / MM_TO_PX, y: localPxY / MM_TO_PX };
   }
 
-  function poly(vertices, attrs) {
-    const pts = vertices.map((v) => `${(v.x * MM_TO_PX).toFixed(2)},${(v.y * MM_TO_PX).toFixed(2)}`).join(' ');
-    return svg('polygon', Object.assign({ points: pts }, attrs));
-  }
+  const DRAW_GRID_MM = 25;
+  const CLOSE_SNAP_PX = 12; // screen px, so the close-snap radius feels the same at any zoom
 
-  const BAR_COLOR_KEYS = [8, 10, 12, 16, 20, 25, 32, 40];
-  function nearestBarColorKey(d) {
-    return BAR_COLOR_KEYS.reduce((best, k) => Math.abs(k - d) < Math.abs(best - d) ? k : best, BAR_COLOR_KEYS[0]);
-  }
-
-  const getEffectivePositions = (col, outline, edgeMap, group) => Geometry.groupPositions(col, outline, edgeMap, group);
-  const getEffectiveBars = (col) => Geometry.resolveBars(col);
-
-  // --------------------------------------------------------- CAD Path Helpers
-
-  /**
-   * Generates an SVG <path> d-string for a polygon with rounded fillet bends.
-   */
-  function roundedPolygonPath(vertices, bendRadiusMm) {
-    if (!vertices || vertices.length < 3) return '';
-    const n = vertices.length;
-    const rPx = Math.max(2, bendRadiusMm * MM_TO_PX);
-    let d = '';
-
-    for (let i = 0; i < n; i++) {
-      const prev = vertices[(i - 1 + n) % n];
-      const cur = vertices[i];
-      const next = vertices[(i + 1) % n];
-
-      const v1 = { x: prev.x - cur.x, y: prev.y - cur.y };
-      const v2 = { x: next.x - cur.x, y: next.y - cur.y };
-      const len1 = Math.hypot(v1.x, v1.y) || 1;
-      const len2 = Math.hypot(v2.x, v2.y) || 1;
-
-      const offset = Math.min(rPx, len1 * MM_TO_PX * 0.4, len2 * MM_TO_PX * 0.4);
-
-      const p1 = {
-        x: cur.x * MM_TO_PX + (v1.x / len1) * (offset / MM_TO_PX),
-        y: cur.y * MM_TO_PX + (v1.y / len1) * (offset / MM_TO_PX),
-      };
-      const p2 = {
-        x: cur.x * MM_TO_PX + (v2.x / len2) * (offset / MM_TO_PX),
-        y: cur.y * MM_TO_PX + (v2.y / len2) * (offset / MM_TO_PX),
-      };
-
-      if (i === 0) {
-        d += `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} `;
-      } else {
-        d += `L ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} `;
-      }
-      d += `Q ${(cur.x * MM_TO_PX).toFixed(2)} ${(cur.y * MM_TO_PX).toFixed(2)} ${p2.x.toFixed(2)} ${p2.y.toFixed(2)} `;
+  /** Applies grid snap, ortho constraint (relative to the last placed
+   *  point), and end-point snap (to close the shape by clicking back on
+   *  the first point) — in that order, so ortho constrains the grid-
+   *  snapped point and close-snap can still override both if the cursor
+   *  is genuinely back near the start. */
+  function applySnapAndOrtho(pt, points) {
+    let { x, y } = pt;
+    if (toolState.gridSnap) {
+      x = Math.round(x / DRAW_GRID_MM) * DRAW_GRID_MM;
+      y = Math.round(y / DRAW_GRID_MM) * DRAW_GRID_MM;
     }
-    d += 'Z';
-    return d;
+    if (toolState.ortho && points.length > 0) {
+      const last = points[points.length - 1];
+      if (Math.abs(x - last.x) > Math.abs(y - last.y)) y = last.y; else x = last.x;
+    }
+    if (points.length >= 3) {
+      const first = points[0];
+      const distPx = Math.hypot(x - first.x, y - first.y) * MM_TO_PX * scale;
+      if (distPx < CLOSE_SNAP_PX) return { x: first.x, y: first.y, closesShape: true };
+    }
+    return { x, y };
+  }
+
+  function startDrawMode(col) {
+    if (crossTiePick) { crossTiePick = null; updateCrossTieButtonState(); }
+    drawState = { colId: col.id, points: [] };
+    updateDrawButtonState();
+    global.App.Toast.show('Click to place points. Double-click or Enter to finish, Backspace to undo, Esc to cancel.');
+    render();
+  }
+
+  function cancelDrawMode(silent) {
+    drawState = null;
+    updateDrawButtonState();
+    if (!silent) global.App.Toast.show('Drawing cancelled');
+    render();
+  }
+
+  function handleDrawClick(e) {
+    const col = state.getSelected();
+    if (!col || !drawState || drawState.colId !== col.id) { drawState = null; return; }
+    const pt = applySnapAndOrtho(screenToMm(e.clientX, e.clientY), drawState.points);
+    if (pt.closesShape) { finishDrawing(); return; }
+    drawState.points.push({ x: pt.x, y: pt.y });
+    render();
+  }
+
+  function finishDrawing() {
+    const col = state.getSelected();
+    if (!col || !drawState || drawState.colId !== col.id) { drawState = null; return; }
+    const pts = drawState.points;
+    const check = global.App.Geometry.isValidSimplePolygon(pts);
+    if (!check.valid) {
+      global.App.Toast.show(`Can't close shape: ${check.reason}`, { danger: true });
+      return; // stay in draw mode so mistakes can be undone/fixed, not lost
+    }
+    col.geometry.vertices = pts.map((p) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 }));
+    // The outline just changed shape — any hand-placed bar could now sit
+    // outside it or overlap an edge. Same policy already used for bar
+    // count/diameter/placement edits: fall back to auto layout.
+    col.bars.forEach((g) => { g.manualPositions = null; });
+    state.updateColumn(col.id, { geometry: col.geometry, bars: col.bars });
+    drawState = null;
+    updateDrawButtonState();
+    global.App.Toast.show('Custom outline updated');
+    render();
+  }
+
+  function undoLastPoint() {
+    if (!drawState || !drawState.points.length) return;
+    drawState.points.pop();
+    render();
+  }
+
+  function updateDrawButtonState() {
+    const btn = document.getElementById('pt-draw-outline');
+    if (!btn) return;
+    const active = !!drawState;
+    btn.classList.toggle('active', active);
+    btn.textContent = active ? 'Finish / Esc to cancel' : 'Draw / Redraw Outline';
+  }
+
+  /** Cheap live preview: called on every pointermove while drawing, so it
+   *  directly repositions two persistent elements rather than rebuilding
+   *  the whole SVG (which render() does, and which would be wasteful at
+   *  mousemove frequency for a column with many bars). */
+  function updateRubberBand(pt) {
+    const line = document.getElementById('draw-rubberband');
+    const ghost = document.getElementById('draw-ghost-point');
+    if (!line || !ghost || !drawState || !drawState.points.length) return;
+    const last = drawState.points[drawState.points.length - 1];
+    line.setAttribute('x1', last.x * MM_TO_PX); line.setAttribute('y1', last.y * MM_TO_PX);
+    line.setAttribute('x2', pt.x * MM_TO_PX); line.setAttribute('y2', pt.y * MM_TO_PX);
+    line.setAttribute('display', '');
+    ghost.setAttribute('cx', pt.x * MM_TO_PX); ghost.setAttribute('cy', pt.y * MM_TO_PX);
+    ghost.setAttribute('r', pt.closesShape ? 6 : 3.5);
+    ghost.setAttribute('fill', pt.closesShape ? 'var(--success)' : 'var(--bg-panel)');
+    ghost.setAttribute('display', '');
+  }
+
+  /** Draws the in-progress outline (committed segments, point markers,
+   *  and the rubber-band/ghost placeholders updateRubberBand() will move)
+   *  into the SAME <g transform="translate(40,40)"> the base column
+   *  drawing uses, so mm coordinates line up exactly. */
+  function renderDrawOverlay(svgRoot) {
+    const g = svgRoot.querySelector('g');
+    if (!g || !drawState) return;
+    const ns = 'http://www.w3.org/2000/svg';
+    const el = (tag, attrs) => {
+      const node = document.createElementNS(ns, tag);
+      Object.keys(attrs).forEach((k) => node.setAttribute(k, attrs[k]));
+      return node;
+    };
+    const pts = drawState.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      g.appendChild(el('line', { x1: pts[i].x * MM_TO_PX, y1: pts[i].y * MM_TO_PX, x2: pts[i + 1].x * MM_TO_PX, y2: pts[i + 1].y * MM_TO_PX, stroke: 'var(--accent)', 'stroke-width': 1.6 }));
+    }
+    pts.forEach((p, i) => {
+      g.appendChild(el('circle', {
+        cx: p.x * MM_TO_PX, cy: p.y * MM_TO_PX, r: i === 0 ? 5 : 3.5,
+        fill: i === 0 ? 'var(--accent)' : 'var(--bg-panel)', stroke: 'var(--accent)', 'stroke-width': 1.5,
+      }));
+    });
+    const rubberband = el('line', { x1: 0, y1: 0, x2: 0, y2: 0, stroke: 'var(--accent)', 'stroke-width': 1, 'stroke-dasharray': '4 3', display: 'none' });
+    rubberband.id = 'draw-rubberband';
+    g.appendChild(rubberband);
+    const ghost = el('circle', { cx: 0, cy: 0, r: 3.5, fill: 'var(--bg-panel)', stroke: 'var(--accent)', 'stroke-width': 1.5, display: 'none' });
+    ghost.id = 'draw-ghost-point';
+    g.appendChild(ghost);
   }
 
   // ------------------------------------------------------------------ render
 
-  function buildColumnSvg(col, opts) {
-    const interactive = !opts || opts.interactive !== false;
-    const { outline, bars } = getEffectiveBars(col);
-    const centroid = Geometry.polygonCentroid(outline.vertices);
-    const cover = col.geometry.clearCover || 40;
-    const tie = col.ties || { diameter: 8, spacingEnd: 100, spacingMiddle: 150, hook: 135 };
-    const tieDia = tie.diameter || 8;
-
-    const bbox = boundsOf(outline.vertices);
-    const svgW = (bbox.w * MM_TO_PX) + 280;
-    const svgH = (bbox.h * MM_TO_PX) + 260;
-    const svgRoot = svg('svg', { width: svgW, height: svgH, style: 'overflow:visible;' });
-
-    // --- Defs (Hatch patterns, filters) ---
-    const defs = svg('defs');
-    
-    // Concrete Hatch Pattern (45° Diagonal Lines)
-    const hatchPat = svg('pattern', {
-      id: 'concrete-hatch',
-      width: '10', height: '10',
-      patternUnits: 'userSpaceOnUse',
-      patternTransform: 'rotate(45)'
-    });
-    hatchPat.appendChild(svg('line', {
-      x1: '0', y1: '0', x2: '0', y2: '10',
-      stroke: 'var(--border-strong)', 'stroke-width': '0.8', 'stroke-opacity': '0.35'
-    }));
-    defs.appendChild(hatchPat);
-    svgRoot.appendChild(defs);
-
-    const group = svg('g', { transform: 'translate(60, 50)' });
-
-    // --- 1. Concrete Cross-Section Fill & Hatch ---
-    if (outline.isCircle) {
-      const r = outline.circle.r;
-      // Solid Base Surface
-      circleAt(group, r, r, r, { fill: 'var(--bg-panel-alt)', stroke: 'var(--text-primary)', 'stroke-width': 2 });
-      // Concrete Hatch Overlay
-      circleAt(group, r, r, r, { fill: 'url(#concrete-hatch)', stroke: 'none' });
-      // Clear Cover Reference Line
-      circleAt(group, r, r, Math.max(0, r - cover), { fill: 'none', stroke: 'var(--annotate)', 'stroke-width': 1, 'stroke-dasharray': '4 3' });
-      // Outer Tie Ring
-      const tieRadius = Math.max(0, r - cover - tieDia / 2);
-      circleAt(group, r, r, tieRadius, { fill: 'none', stroke: 'var(--text-secondary)', 'stroke-width': Math.max(1.5, tieDia * MM_TO_PX) });
-    } else {
-      // Solid Concrete Base
-      group.appendChild(poly(outline.vertices, { fill: 'var(--bg-panel-alt)', stroke: 'var(--text-primary)', 'stroke-width': 2 }));
-      // Concrete Hatch Pattern
-      group.appendChild(poly(outline.vertices, { fill: 'url(#concrete-hatch)', stroke: 'none' }));
-      // Clear Cover Reference Line
-      group.appendChild(poly(Geometry.offsetPolygon(outline.vertices, cover), { fill: 'none', stroke: 'var(--annotate)', 'stroke-width': 1, 'stroke-dasharray': '4 3' }));
-      
-      // Outer Tie Ring with Filleted Corners (True Bend Radius)
-      const tieVertices = Geometry.offsetPolygon(outline.vertices, cover + tieDia / 2);
-      const tieBendRadius = Math.max(tieDia, 12);
-      const tiePathStr = roundedPolygonPath(tieVertices, tieBendRadius);
-
-      group.appendChild(svg('path', {
-        d: tiePathStr,
-        fill: 'none',
-        stroke: 'var(--text-secondary)',
-        'stroke-width': Math.max(1.5, tieDia * MM_TO_PX),
-        'stroke-linecap': 'round',
-        'stroke-linejoin': 'round',
-      }));
-
-      // Draw Realistic 135° / 90° Seismic Hooks at Corner
-      addStirrupHooks(group, tieVertices, tieDia, tie.hook || 135, centroid);
-    }
-
-    // --- 2. Internal Ties / Cross-Links Layer ---
-    const intLinkType = tie.internalLinkType || 'none';
-    if (intLinkType !== 'none') {
-      const linkPaths = Geometry.buildInternalLinkPaths(bars, intLinkType);
-      const linksLayer = svg('g', { id: 'internal-links-layer' });
-
-      linkPaths.forEach((path) => {
-        if (path.type === 'closed' && path.vertices) {
-          linksLayer.appendChild(poly(path.vertices, {
-            fill: 'none', stroke: 'var(--text-secondary)', 'stroke-width': 1.2, 'stroke-dasharray': '4 2'
-          }));
-        } else if (path.type === 'line' && path.start && path.end) {
-          linksLayer.appendChild(svg('line', {
-            x1: path.start.x * MM_TO_PX, y1: path.start.y * MM_TO_PX,
-            x2: path.end.x * MM_TO_PX, y2: path.end.y * MM_TO_PX,
-            stroke: 'var(--text-secondary)', 'stroke-width': 1.2, 'stroke-dasharray': '4 2'
-          }));
-        }
-      });
-      group.appendChild(linksLayer);
-    }
-
-    // --- 3. Architectural Dimension Lines ---
-    if (outline.isCircle) {
-      addDim(group, 0, bbox.h * MM_TO_PX + 28, bbox.w * MM_TO_PX, `⌀ ${col.geometry.diameter} mm`, false);
-    } else {
-      addDim(group, 0, bbox.h * MM_TO_PX + 28, bbox.w * MM_TO_PX, `${Math.round(bbox.w)} mm`, false);
-      addDim(group, bbox.w * MM_TO_PX + 28, 0, bbox.h * MM_TO_PX, `${Math.round(bbox.h)} mm`, true);
-    }
-
-    // --- 4. Centroid Mark ---
-    addCentroid(group, centroid.x * MM_TO_PX, centroid.y * MM_TO_PX);
-
-    // --- 5. Longitudinal Bars Rendering ---
-    const barsLayer = svg('g', { id: 'bars-layer' });
-    bars.forEach((bar) => {
-      const key = `${bar.groupId}:${bar.indexInGroup}`;
-      const px = bar.x * MM_TO_PX, py = bar.y * MM_TO_PX;
-      const r = Math.max(2.5, (bar.diameter / 2) * MM_TO_PX);
-      const colorKey = nearestBarColorKey(bar.diameter);
-      const isSelected = interactive && key === selectedBarKey;
-
-      const wrap = svg('g', { 'data-bar-key': key, style: interactive ? 'cursor:grab;' : '' });
-      wrap.appendChild(svg('circle', { cx: px, cy: py, r: r + 5, fill: 'transparent' }));
-      wrap.appendChild(svg('circle', {
-        cx: px, cy: py, r,
-        fill: `var(--bar-${colorKey})`,
-        stroke: isSelected ? 'var(--accent)' : 'var(--bg-canvas)',
-        'stroke-width': isSelected ? 2.5 : 1,
-      }));
-      if (isSelected) {
-        wrap.appendChild(svg('circle', { cx: px, cy: py, r: r + 4, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 1, 'stroke-dasharray': '3 2' }));
-      }
-      if (bar.manual && interactive) {
-        wrap.appendChild(svg('rect', { x: px - r - 6, y: py - r - 6, width: 4, height: 4, fill: 'var(--warning)' }));
-      }
-      if (interactive) wireBarInteraction(wrap, col, bar);
-      barsLayer.appendChild(wrap);
-    });
-    group.appendChild(barsLayer);
-
-    // --- 6. Stirrup / Tie Annotation Pointer ---
-    addTieCallout(group, outline, cover, tie);
-
-    // --- 7. Longitudinal Group Leader Badges (Engineering Notation) ---
-    const markedGroups = new Set();
-    bars.forEach((bar) => {
-      if (markedGroups.has(bar.groupId)) return;
-      markedGroups.add(bar.groupId);
-
-      const groupBars = bars.filter(b => b.groupId === bar.groupId);
-      const dx = bar.x - centroid.x, dy = bar.y - centroid.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const dir = { x: dx / len, y: dy / len };
-      const barR = Math.max(2.5, (bar.diameter / 2) * MM_TO_PX);
-
-      const startX = bar.x * MM_TO_PX + dir.x * barR;
-      const startY = bar.y * MM_TO_PX + dir.y * barR;
-      const endX = startX + dir.x * 24;
-      const endY = startY + dir.y * 24;
-
-      // Leader Line
-      group.appendChild(svg('line', { x1: startX, y1: startY, x2: endX, y2: endY, stroke: 'var(--annotate)', 'stroke-width': 1.2 }));
-
-      // Callout Badge (e.g. #1 (4-T16))
-      const calloutText = `#${bar.markNumber} (${groupBars.length}-T${bar.diameter})`;
-      const textWidth = calloutText.length * 6.5 + 12;
-
-      const tagBg = svg('rect', {
-        x: endX - textWidth / 2, y: endY - 10, width: textWidth, height: 18, rx: 3,
-        fill: 'var(--bg-panel)', stroke: 'var(--annotate)', 'stroke-width': 1
-      });
-      const tagText = svg('text', {
-        x: endX, y: endY + 3.5, 'font-size': 9.5, fill: 'var(--annotate)',
-        'text-anchor': 'middle', 'font-weight': 700, 'font-family': 'var(--font-mono)'
-      });
-      tagText.textContent = calloutText;
-
-      group.appendChild(tagBg);
-      group.appendChild(tagText);
-    });
-
-    // --- 8. Section Title Block & Engineering Stamp Header ---
-    addTitleStamp(group, col, bbox);
-
-    svgRoot.appendChild(group);
-    return { svgRoot, bars };
-  }
-
-  /**
-   * Draws realistic overlapping 135° / 90° Seismic Hooks wrapping around corner rebar.
-   */
-/**
- * 1. FIX: Inward $135° Seismic Hooks (Anchored Inside Core Concrete around Corner Rebar)
- */
-function addStirrupHooks(group, vertices, tieDia, angleDeg, centroid) {
-  if (!vertices || vertices.length < 3) return;
-  
-  // Anchorage Corner: Top-Left vertex inside cover
-  const p0 = vertices[0];
-  const px = p0.x * MM_TO_PX;
-  const py = p0.y * MM_TO_PX;
-
-  const strokeW = Math.max(1.8, tieDia * MM_TO_PX);
-  const hookLen = Math.max(14, tieDia * 7 * MM_TO_PX);
-
-  // Hook 1: $135° Inward angle towards concrete core (Bottom-Right direction)
-  const h1x = px + hookLen * Math.cos(Math.PI / 4);
-  const h1y = py + hookLen * Math.sin(Math.PI / 4);
-
-  group.appendChild(svg('line', {
-    x1: px, y1: py, x2: h1x, y2: h1y,
-    stroke: 'var(--text-secondary)', 'stroke-width': strokeW, 'stroke-linecap': 'round'
-  }));
-
-  // Hook 2: Parallel Overlapping Tail (offset by bar thickness)
-  const off = strokeW + 1;
-  const h2x = (px + off) + hookLen * Math.cos(Math.PI / 4);
-  const h2y = (py + off) + hookLen * Math.sin(Math.PI / 4);
-
-  group.appendChild(svg('line', {
-    x1: px + off, y1: py + off, x2: h2x, y2: h2y,
-    stroke: 'var(--text-secondary)', 'stroke-width': strokeW, 'stroke-linecap': 'round'
-  }));
-}
-
-/**
- * 2. FIX: Architectural Dimensions with Padded Badges Clear of Lines
- */
-function addDim(group, x, y, length, text, vertical) {
-  const g = svg('g', { class: 'dim-annotation' });
-  const tick = 4;
-  const fontWidth = 7;
-  const pad = 12;
-  const bgWidth = text.length * fontWidth + pad;
-
-  if (vertical) {
-    // Extension Lines
-    g.appendChild(svg('line', { x1: x - 6, y1: y, x2: x + 6, y2: y, stroke: 'var(--annotate)', 'stroke-width': 0.8, 'stroke-opacity': 0.6 }));
-    g.appendChild(svg('line', { x1: x - 6, y1: y + length, x2: x + 6, y2: y + length, stroke: 'var(--annotate)', 'stroke-width': 0.8, 'stroke-opacity': 0.6 }));
-
-    // Main Dimension Line
-    g.appendChild(svg('line', { x1: x, y1: y, x2: x, y2: y + length, stroke: 'var(--annotate)', 'stroke-width': 1.2 }));
-
-    // 45° Architectural Ticks
-    g.appendChild(svg('line', { x1: x - tick, y1: y + tick, x2: x + tick, y2: y - tick, stroke: 'var(--annotate)', 'stroke-width': 1.6 }));
-    g.appendChild(svg('line', { x1: x - tick, y1: y + length + tick, x2: x + tick, y2: y + length - tick, stroke: 'var(--annotate)', 'stroke-width': 1.6 }));
-
-    // Vertical Text Badge (Right-aligned clear of line)
-    const bg = svg('rect', { x: x + 10, y: y + length / 2 - 10, width: bgWidth, height: 20, rx: 3, fill: 'var(--bg-panel)', stroke: 'var(--annotate)', 'stroke-width': 1 });
-    const t = svg('text', { x: x + 10 + bgWidth / 2, y: y + length / 2 + 4, fill: 'var(--annotate)', 'font-size': 10.5, 'font-weight': 700, 'text-anchor': 'middle', 'font-family': 'var(--font-mono)' });
-    t.textContent = text;
-    g.appendChild(bg); g.appendChild(t);
-  } else {
-    // Extension Lines
-    g.appendChild(svg('line', { x1: x, y1: y - 6, x2: x, y2: y + 6, stroke: 'var(--annotate)', 'stroke-width': 0.8, 'stroke-opacity': 0.6 }));
-    g.appendChild(svg('line', { x1: x + length, y1: y - 6, x2: x + length, y2: y + 6, stroke: 'var(--annotate)', 'stroke-width': 0.8, 'stroke-opacity': 0.6 }));
-
-    // Main Dimension Line
-    g.appendChild(svg('line', { x1: x, y1: y, x2: x + length, y2: y, stroke: 'var(--annotate)', 'stroke-width': 1.2 }));
-
-    // 45° Architectural Ticks
-    g.appendChild(svg('line', { x1: x - tick, y1: y + tick, x2: x + tick, y2: y - tick, stroke: 'var(--annotate)', 'stroke-width': 1.6 }));
-    g.appendChild(svg('line', { x1: x + length - tick, y1: y + tick, x2: x + length + tick, y2: y - tick, stroke: 'var(--annotate)', 'stroke-width': 1.6 }));
-
-    // Horizontal Text Badge (Centering background box over line)
-    const bg = svg('rect', { x: x + length / 2 - bgWidth / 2, y: y - 10, width: bgWidth, height: 20, rx: 3, fill: 'var(--bg-panel)', stroke: 'var(--annotate)', 'stroke-width': 1 });
-    const t = svg('text', { x: x + length / 2, y: y + 4, fill: 'var(--annotate)', 'font-size': 10.5, 'font-weight': 700, 'text-anchor': 'middle', 'font-family': 'var(--font-mono)' });
-    t.textContent = text;
-    g.appendChild(bg); g.appendChild(t);
-  }
-  group.appendChild(g);
-}
-
-/**
- * 3. FIX: Dynamic-Width Tie Callout Box (Prevents Text Overflow)
- */
-function addTieCallout(group, outline, cover, tie) {
-  const tieDia = tie.diameter || 8;
-  const spEnd = tie.spacingEnd || 100;
-  const spMid = tie.spacingMiddle || 150;
-
-  const calloutText = `T${tieDia} @ ${spEnd}/${spMid} c/c (${tie.hook || 135}° hook)`;
-
-  const startX = (outline.isCircle ? outline.circle.r * 1.5 : outline.vertices[1].x - cover) * MM_TO_PX;
-  const startY = (outline.isCircle ? outline.circle.r * 0.5 : outline.vertices[1].y + cover) * MM_TO_PX;
-  const endX = startX + 45;
-  const endY = startY - 25;
-
-  group.appendChild(svg('line', { x1: startX, y1: startY, x2: endX, y2: endY, stroke: 'var(--text-secondary)', 'stroke-width': 1, 'stroke-dasharray': '2 2' }));
-  group.appendChild(svg('circle', { cx: startX, cy: startY, r: 2.5, fill: 'var(--text-secondary)' }));
-
-  // Calculated width ensuring full text fits
-  const bgWidth = calloutText.length * 6.5 + 16;
-  const bg = svg('rect', { x: endX, y: endY - 11, width: bgWidth, height: 20, rx: 3, fill: 'var(--bg-panel)', stroke: 'var(--border-strong)', 'stroke-width': 1 });
-  const t = svg('text', { x: endX + 8, y: endY + 3, fill: 'var(--text-secondary)', 'font-size': 9.5, 'font-weight': 600, 'font-family': 'var(--font-mono)' });
-  t.textContent = calloutText;
-
-  group.appendChild(bg);
-  group.appendChild(t);
-}
-
-/**
- * 4. FIX: High-Contrast Concrete Hatch Pattern inside buildColumnSvg <defs>
- */
-// Replace the hatch pattern definition inside buildColumnSvg with this higher opacity line:
-const hatchPat = svg('pattern', {
-  id: 'concrete-hatch',
-  width: '12', height: '12',
-  patternUnits: 'userSpaceOnUse',
-  patternTransform: 'rotate(45)'
-});
-hatchPat.appendChild(svg('line', {
-  x1: '0', y1: '0', x2: '0', y2: '12',
-  stroke: 'var(--text-muted)', 'stroke-width': '1.2', 'stroke-opacity': '0.5'
-}));
-
-  /**
-   * Section Title Block & Engineering Stamp Header.
-   */
-  function addTitleStamp(group, col, bbox) {
-    const titleG = svg('g', { transform: 'translate(0, -32)' });
-
-    const t1 = svg('text', { x: 0, y: 0, fill: 'var(--text-primary)', 'font-size': 13, 'font-weight': 800, 'font-family': 'var(--font-mono)' });
-    t1.textContent = `${col.name} — ${App.ColumnTypes[col.type].label}`;
-
-    const t2 = svg('text', { x: 0, y: 15, fill: 'var(--text-muted)', 'font-size': 9.5, 'font-weight': 600, 'font-family': 'var(--font-mono)' });
-    const areaM2 = (Geometry.grossAreaMm2(col) / 1e6).toFixed(3);
-    t2.textContent = `Grade: ${col.concreteGrade} | Steel: ${col.steelGrade} | Cover: ${col.geometry.clearCover || 40}mm | Ag: ${areaM2} m²`;
-
-    titleG.appendChild(t1);
-    titleG.appendChild(t2);
-    group.appendChild(titleG);
-  }
-
   function render() {
     const col = state.getSelected();
     viewport().innerHTML = '';
-    if (!col) { emptyEl().style.display = 'flex'; return; }
+    if (!col) {
+      emptyEl().style.display = 'flex';
+      lastContentHeightPx = 0;
+      syncGrid();
+      return;
+    }
     emptyEl().style.display = 'none';
 
-    const { svgRoot, bars } = buildColumnSvg(col, { interactive: true });
+    const { svgRoot, bars, heightPx } = View.build(col, {
+      interactive: true,
+      selectedBarKey,
+      onBarElement: (wrap, bar) => wireBarInteraction(wrap, col, bar),
+    });
     viewport().appendChild(svgRoot);
+    if (drawState && drawState.colId === col.id) renderDrawOverlay(svgRoot);
     renderMarkLegend(col, bars);
-  }
 
-  function boundsOf(vertices) {
-    const xs = vertices.map((v) => v.x), ys = vertices.map((v) => v.y);
-    return { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
-  }
+    // Content's own bounding box (without the view's outer margin/legend
+    // padding) is what the grid origin should track — recover it from the
+    // outline the view already computed, rather than recomputing here.
+    const outline = Geometry.buildOutline(col);
+    const bbox = View.boundsOf(outline.vertices);
+    lastContentHeightPx = bbox.h * MM_TO_PX;
+    syncGrid();
 
-  function circleAt(group, cx, cy, r, attrs) {
-    group.appendChild(svg('circle', Object.assign({ cx: cx * MM_TO_PX, cy: cy * MM_TO_PX, r: r * MM_TO_PX }, attrs)));
-  }
-
-  function addCentroid(group, cx, cy) {
-    const g = svg('g', { stroke: 'var(--danger)', 'stroke-width': 1 });
-    g.appendChild(svg('line', { x1: cx - 7, y1: cy, x2: cx + 7, y2: cy }));
-    g.appendChild(svg('line', { x1: cx, y1: cy - 7, x2: cx, y2: cy + 7 }));
-    group.appendChild(g);
+    const drawBtn = document.getElementById('pt-draw-outline');
+    if (drawBtn) drawBtn.style.display = col.type === 'custom' ? '' : 'none';
   }
 
   // ------------------------------------------------------------- bar drag
@@ -552,7 +340,7 @@ hatchPat.appendChild(svg('line', {
     wrap.addEventListener('pointermove', (e) => { if (!dragState) moveTooltip(e); });
     wrap.addEventListener('pointerleave', () => { if (!dragState) hideTooltip(); });
     wrap.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
+      e.stopPropagation(); // never let this bubble to the pan handler
       startBarDrag(e, col, bar);
     });
   }
@@ -562,7 +350,7 @@ hatchPat.appendChild(svg('line', {
     if (!group) return;
     const outline = Geometry.buildOutline(col);
     const edgeMap = Geometry.classifyEdges(outline.vertices);
-    const positions = getEffectivePositions(col, outline, edgeMap, group);
+    const positions = Geometry.groupPositions(col, outline, edgeMap, group);
     const depth = Geometry.groupDepth(col, group);
 
     dragState = {
@@ -632,6 +420,8 @@ hatchPat.appendChild(svg('line', {
       group.manualPositions = positions.map((p) => ({ x: round1(p.x), y: round1(p.y) }));
       state.updateColumn(col.id, { bars: col.bars });
       global.App.Toast.show('Bar position updated');
+    } else if (crossTiePick && crossTiePick.colId === col.id) {
+      handleCrossTiePickClick(col, { groupId: group.id, indexInGroup: dragState.barIndex });
     } else {
       selectedBarKey = (selectedBarKey === key ? null : key);
       render();
@@ -639,16 +429,80 @@ hatchPat.appendChild(svg('line', {
     dragState = null;
   }
 
+  // ------------------------------------------------------- cross-tie picking
+
+  /** "+ Cross-Tie" mode: click one bar, then a second, to add a cross-tie
+   *  leg between them (a straight tie restraining an internal bar the
+   *  main hoop's corners don't reach — IS 456 Cl. 26.5.3.2(c)). Added to
+   *  the column's FIRST tie configuration — a rare column needing a
+   *  second diameter/spacing group for its cross-ties can be adjusted
+   *  afterward in the Properties panel. */
+  function handleCrossTiePickClick(col, anchor) {
+    if (!crossTiePick.anchorA) {
+      crossTiePick.anchorA = anchor;
+      global.App.Toast.show('Now click the second bar to connect');
+      updateCrossTieButtonState();
+      return;
+    }
+    const a = crossTiePick.anchorA, b = anchor;
+    if (a.groupId === b.groupId && a.indexInGroup === b.indexInGroup) {
+      global.App.Toast.show('Pick two DIFFERENT bars for a cross-tie.', { danger: true });
+      return;
+    }
+    global.App.ColumnModel.normalizeTies(col);
+    const config = col.ties[0];
+    const duplicate = (config.legs || []).some((leg) => leg.role === 'cross'
+      && ((sameAnchor(leg.anchorA, a) && sameAnchor(leg.anchorB, b)) || (sameAnchor(leg.anchorA, b) && sameAnchor(leg.anchorB, a))));
+    if (duplicate) {
+      global.App.Toast.show('A cross-tie already connects these two bars.', { danger: true });
+    } else {
+      config.legs.push({ id: global.App.ColumnModel.nextId(), role: 'cross', anchorA: a, anchorB: b });
+      state.updateColumn(col.id, { ties: col.ties });
+      global.App.Toast.show('Cross-tie added');
+    }
+    crossTiePick = null;
+    updateCrossTieButtonState();
+    render();
+  }
+
+  function sameAnchor(x, y) { return x && y && x.groupId === y.groupId && x.indexInGroup === y.indexInGroup; }
+
+  function toggleCrossTiePickMode(col) {
+    if (drawState) { global.App.Toast.show('Finish or cancel drawing the outline first.', { danger: true }); return; }
+    if (crossTiePick && crossTiePick.colId === col.id) {
+      crossTiePick = null;
+      global.App.Toast.show('Cross-tie picking cancelled');
+    } else {
+      crossTiePick = { colId: col.id, anchorA: null };
+      global.App.Toast.show('Click the first bar for a new cross-tie');
+    }
+    updateCrossTieButtonState();
+  }
+
+  function updateCrossTieButtonState() {
+    const btn = document.getElementById('pt-add-crosstie');
+    if (!btn) return;
+    const active = !!crossTiePick;
+    btn.classList.toggle('active', active);
+    btn.textContent = active
+      ? (crossTiePick.anchorA ? 'Click 2nd bar… (Esc to cancel)' : 'Click 1st bar… (Esc to cancel)')
+      : '+ Cross-Tie (pick 2 bars)';
+  }
+
   function round1(v) { return Math.round(v * 10) / 10; }
 
   // ---------------------------------------------------- whole-layout tools
 
+  /** Applies transformFn(point, centroid) to every group's current
+   *  effective positions and bakes the result as each group's manual
+   *  override — this is how Mirror/Rotate work on top of a mix of
+   *  auto-placed and already hand-placed groups. */
   function transformWholeLayout(col, transformFn) {
     const outline = Geometry.buildOutline(col);
     const edgeMap = Geometry.classifyEdges(outline.vertices);
     const centroid = Geometry.polygonCentroid(outline.vertices);
     col.bars.forEach((group) => {
-      const positions = getEffectivePositions(col, outline, edgeMap, group);
+      const positions = Geometry.groupPositions(col, outline, edgeMap, group);
       group.manualPositions = positions.map((p) => {
         const t = transformFn(p, centroid);
         return { x: round1(t.x), y: round1(t.y) };
@@ -657,13 +511,13 @@ hatchPat.appendChild(svg('line', {
     state.updateColumn(col.id, { bars: col.bars });
   }
 
-  function mirrorHorizontal(col) {
+  function mirrorHorizontal(col) { // flip left-right across the vertical centerline
     transformWholeLayout(col, (p, c) => ({ x: 2 * c.x - p.x, y: p.y }));
   }
-  function mirrorVertical(col) {
+  function mirrorVertical(col) { // flip top-bottom across the horizontal centerline
     transformWholeLayout(col, (p, c) => ({ x: p.x, y: 2 * c.y - p.y }));
   }
-  function rotate90(col, dir) {
+  function rotate90(col, dir) { // dir: 1 = CW, -1 = CCW (screen coords, y-down)
     transformWholeLayout(col, (p, c) => {
       const dx = p.x - c.x, dy = p.y - c.y;
       return dir > 0 ? { x: c.x - dy, y: c.y + dx } : { x: c.x + dy, y: c.y - dx };
@@ -698,6 +552,26 @@ hatchPat.appendChild(svg('line', {
     document.getElementById('pt-reset').addEventListener('click', withSelected((col) => {
       resetLayout(col); global.App.Toast.show('Layout reset to automatic placement');
     }));
+    const crossTieBtn = document.getElementById('pt-add-crosstie');
+    if (crossTieBtn) crossTieBtn.addEventListener('click', withSelected((col) => toggleCrossTiePickMode(col)));
+    const drawBtn = document.getElementById('pt-draw-outline');
+    if (drawBtn) drawBtn.addEventListener('click', withSelected((col) => {
+      if (drawState && drawState.colId === col.id) cancelDrawMode();
+      else startDrawMode(col);
+    }));
+    const orthoCheckbox = document.getElementById('pt-ortho');
+    if (orthoCheckbox) orthoCheckbox.addEventListener('change', () => { toolState.ortho = orthoCheckbox.checked; });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (crossTiePick) { crossTiePick = null; updateCrossTieButtonState(); global.App.Toast.show('Cross-tie picking cancelled'); }
+        if (drawState) cancelDrawMode();
+      } else if (drawState && e.key === 'Enter') {
+        finishDrawing();
+      } else if (drawState && e.key === 'Backspace') {
+        e.preventDefault();
+        undoLastPoint();
+      }
+    });
 
     document.getElementById('pt-snap-perimeter').addEventListener('change', (e) => { toolState.snapPerimeter = e.target.checked; });
     document.getElementById('pt-grid-snap').addEventListener('change', (e) => { toolState.gridSnap = e.target.checked; });
@@ -754,6 +628,7 @@ hatchPat.appendChild(svg('line', {
 
   function resolvedCssVars() {
     const cs = getComputedStyle(document.documentElement);
+    const BAR_COLOR_KEYS = [8, 10, 12, 16, 20, 25, 32, 40];
     const names = [
       '--bg-panel-alt', '--bg-panel', '--bg-canvas', '--text-primary', '--text-secondary',
       '--text-muted', '--annotate', '--danger', '--accent', '--warning',
@@ -778,11 +653,19 @@ hatchPat.appendChild(svg('line', {
       });
     });
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    const bgRect = svg('rect', { x: -40, y: -40, width: clone.getAttribute('width'), height: clone.getAttribute('height'), fill: varMap['--bg-canvas'] });
+    const bgRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    bgRect.setAttribute('x', -40);
+    bgRect.setAttribute('y', -40);
+    bgRect.setAttribute('width', clone.getAttribute('width'));
+    bgRect.setAttribute('height', clone.getAttribute('height'));
+    bgRect.setAttribute('fill', varMap['--bg-canvas']);
     clone.insertBefore(bgRect, clone.firstChild);
     return new XMLSerializer().serializeToString(clone);
   }
 
+  /** Rasterizes any (live or detached) <svg> element to a PNG data URL.
+   *  Promise-based so the Phase 8 PDF export can await one per column
+   *  without touching the live canvas or the user's current selection. */
   function svgElementToPngDataUrl(svgEl, scaleFactor) {
     return new Promise((resolve, reject) => {
       const svgString = serializeSvgElement(svgEl);
@@ -806,8 +689,14 @@ hatchPat.appendChild(svg('line', {
     });
   }
 
+  /** Renders an ARBITRARY column (not necessarily the one currently
+   *  selected/shown on the live canvas) to a PNG data URL — this is what
+   *  the Phase 8 PDF report calls once per column to get its drawing,
+   *  without disturbing the user's current view or selection. Calls the
+   *  view directly with interactive:false — no drag/hover wiring needed
+   *  on a detached, one-shot export image. */
   function getColumnPngDataUrl(col, scaleFactor) {
-    const { svgRoot } = buildColumnSvg(col, { interactive: false });
+    const { svgRoot } = View.build(col, { interactive: false });
     return svgElementToPngDataUrl(svgRoot, scaleFactor);
   }
 
@@ -862,7 +751,7 @@ hatchPat.appendChild(svg('line', {
     initPanZoom();
     initPlacementTools();
     applyTransform();
-    bus.on('state:selected', render);
+    bus.on('state:selected', () => { crossTiePick = null; drawState = null; render(); });
     bus.on('state:changed', render);
     bus.on('state:loaded', render);
     render();
