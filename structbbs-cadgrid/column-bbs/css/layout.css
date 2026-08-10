@@ -368,3 +368,36 @@
   color: var(--text-muted);
   font-size: 12px;
 }
+
+/* ---------- 3D View stage ---------- */
+#threeD-stage {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+#threeD-canvas-host {
+  position: absolute;
+  inset: 0;
+}
+#threeD-canvas-host canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+#threeD-canvas-host canvas:active { cursor: grabbing; }
+
+/* The tools dock reuses .placement-tools-dock's chrome (same visual
+   language as the Cross-Section workspace's dock); this only adds the
+   bit that dock didn't already need — styling for a bare <input type="range">. */
+#threeD-tools-dock input[type="range"] {
+  width: 100%;
+  height: 4px;
+  padding: 0;
+  background: var(--border-strong);
+  border: none;
+  border-radius: 2px;
+  accent-color: var(--accent);
+  margin-bottom: 2px;
+}

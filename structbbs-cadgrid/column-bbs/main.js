@@ -15,6 +15,7 @@
       'load-analysis': document.getElementById('load-analysis-stage'),
       'bbs': document.getElementById('bbs-stage'),
       'report': document.getElementById('report-stage'),
+      '3d-view': document.getElementById('threeD-stage'),
     };
     document.querySelectorAll('.ws-tab').forEach((tab) => {
       tab.addEventListener('click', () => {
@@ -31,6 +32,7 @@
         if (tab.dataset.tab === 'load-analysis') App.LoadAnalysisPanel.render();
         if (tab.dataset.tab === 'bbs') App.BbsPanel.render();
         if (tab.dataset.tab === 'report') App.ReportPanel.render();
+        if (tab.dataset.tab === '3d-view') App.ThreeDView.render();
       });
     });
   }
@@ -75,6 +77,7 @@
     App.LoadAnalysisPanel.init();
     App.BbsPanel.init();
     App.ReportPanel.init();
+    App.ThreeDView.init();
 
     wireWorkspaceTabs();
     renderRoadmap();

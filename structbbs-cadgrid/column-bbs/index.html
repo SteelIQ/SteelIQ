@@ -122,6 +122,7 @@
         <div class="ws-tab" data-tab="load-analysis">Load Analysis</div>
         <div class="ws-tab" data-tab="bbs">BBS Schedule</div>
         <div class="ws-tab" data-tab="report">PDF Report</div>
+        <div class="ws-tab" data-tab="3d-view">3D View</div>
       </div>
       <div id="canvas-stage">
         <!-- Real CAD grid (libs/cadViewport.js via libs/cadGrid.js, grid-only
@@ -194,6 +195,31 @@
       <div id="report-stage" style="display:none;">
         <div id="report-body"></div>
       </div>
+
+      <div id="threeD-stage" style="display:none;">
+        <div id="threeD-canvas-host"></div>
+
+        <div class="canvas-empty" id="threeD-empty" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="9" y="3" width="6" height="18"/></svg>
+          <div class="threeD-empty-text">Select or create a column to preview it in 3D.</div>
+        </div>
+
+        <div class="placement-tools-dock" id="threeD-tools-dock">
+          <div class="pt-title">3D View Controls</div>
+          <div class="pt-row">
+            <button class="pt-btn pt-btn-full" id="td-reset-view" title="Frame the column again">Reset View</button>
+          </div>
+          <div class="pt-divider"></div>
+          <label class="pt-check"><input type="checkbox" id="td-toggle-concrete" checked /> Show concrete</label>
+          <label class="pt-check"><input type="checkbox" id="td-toggle-bars" checked /> Show longitudinal bars</label>
+          <label class="pt-check"><input type="checkbox" id="td-toggle-ties" checked /> Show ties / stirrups</label>
+          <label class="pt-check"><input type="checkbox" id="td-toggle-rotate" /> Auto-rotate</label>
+          <div class="pt-divider"></div>
+          <label for="td-opacity" style="margin-bottom:4px;">Concrete opacity</label>
+          <input type="range" id="td-opacity" min="0" max="100" value="40" />
+          <div class="pt-hint">Drag to orbit · scroll to zoom · right-drag to pan.</div>
+        </div>
+      </div>
     </main>
 
     <div class="resizer" id="resizer-right"></div>
@@ -243,6 +269,12 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<!-- 3D View workspace — same CDN-on-demand pattern as the export libs
+     above; render() degrades to a plain "unavailable" message if these
+     fail to load (see workspaces/three-d/threeDView.js). -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 
 <!-- Core -->
 <script src="core/eventbus.js"></script>
@@ -300,6 +332,7 @@
 <script src="workspaces/load-analysis/loadAnalysisPanel.js"></script>
 <script src="workspaces/bbs/bbsPanel.js"></script>
 <script src="workspaces/report/reportPanel.js"></script>
+<script src="workspaces/three-d/threeDView.js"></script>
 
 
 <!-- Chrome UI that depends on the workspaces above (toolbar wires their
