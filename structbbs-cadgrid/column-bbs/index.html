@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="css/base.css" />
 <link rel="stylesheet" href="css/layout.css" />
 <link rel="stylesheet" href="css/components.css" />
+<link rel="stylesheet" href="css/extrastyles.css" />
 </head>
 <body>
 
@@ -267,10 +268,12 @@
 <script src="modules/column/loads.js"></script>
 <script src="modules/column/columnDesign.js"></script>
 <script src="modules/column/interaction.js"></script>
+<script src="modules/column/interactionDiagram.js"></script>
 <script src="modules/column/columnDesignShear.js"></script>
 <script src="modules/column/calc.js"></script>
 <script src="modules/column/loadAnalysis.js"></script>
 <script src="modules/column/reportData.js"></script>
+<script src="modules/suggestions.js"></script>
 
 <!-- Core state (depends on modules) -->
 <script src="core/state.js"></script>
@@ -291,11 +294,13 @@
      same canvas.js orchestrator without touching its pan/zoom/drag code). -->
 <script src="workspaces/cross-section/views/crossSectionView.js"></script>
 <script src="workspaces/load-analysis/views/loadAnalysisView.js"></script>
+<script src="workspaces/load-analysis/interactionDiagramView.js"></script>
 <script src="workspaces/cross-section/canvas.js"></script>
 <script src="workspaces/calculations/calcPanel.js"></script>
 <script src="workspaces/load-analysis/loadAnalysisPanel.js"></script>
 <script src="workspaces/bbs/bbsPanel.js"></script>
 <script src="workspaces/report/reportPanel.js"></script>
+
 
 <!-- Chrome UI that depends on the workspaces above (toolbar wires their
      tab-switch buttons; statusbar reads state they render against) -->
