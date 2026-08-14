@@ -347,6 +347,28 @@
     });
   }
 
+  /** The tie diameter that actually governs how far bars sit from the
+   *  concrete face: the main perimeter hoop's diameter (IS 456 detailing
+   *  — longitudinal bars sit inside the tie, so the tie's own thickness
+   *  is part of the offset). `column.ties` is the array-of-configurations
+   *  shape (see column.js's normalizeTies) — this mirrors exactly how
+   *  crossSectionView.js and calc.js already resolve the main leg, so
+   *  bar placement, the drawn tie ring, and the BBS weight all agree on
+   *  the same real diameter instead of three different assumptions.
+   *  Defensively normalizes first, the same way every other ties-reading
+   *  call site in the app does, so an old pre-array saved project (or a
+   *  hand-built test fixture using the old scalar shape) doesn't crash
+   *  or silently misread here. Falls back to 8mm only if no main leg is
+   *  configured at all (an already-invalid state calc.js's own safety
+   *  checks flag separately). */
+  function mainTieDiameter(column) {
+    const ColumnModel = global.App.ColumnModel;
+    if (ColumnModel && ColumnModel.normalizeTies) ColumnModel.normalizeTies(column);
+    const ties = Array.isArray(column.ties) ? column.ties : [];
+    const mainConfig = ties.find((c) => (c.legs || []).some((l) => l.role === 'main'));
+    return (mainConfig && mainConfig.diameter) || 8;
+  }
+
   /** Inward offset for one bar group: cover + tie diameter + this group's
    *  own bar radius. Different-diameter groups genuinely sit at different
    *  depths from the same face — exported so Phase 5's drag/snap logic can
@@ -362,7 +384,7 @@
    *  calc.js surfaces a warning whenever the clamp actually engages, so
    *  the geometric fix doesn't silently hide an input problem. */
   function groupDepth(column, group) {
-    const tieDia = (column.ties && column.ties.diameter) || 8;
+    const tieDia = mainTieDiameter(column);
     const cover = column.geometry.clearCover || 40;
     const raw = cover + tieDia + group.diameter / 2;
     return Math.min(raw, maxSafeDepth(buildOutline(column)));
@@ -383,7 +405,7 @@
    *  engaged — calc.js uses this to surface a safety-check warning
    *  instead of silently reshaping the bar ring. */
   function groupDepthInfo(column, group) {
-    const tieDia = (column.ties && column.ties.diameter) || 8;
+    const tieDia = mainTieDiameter(column);
     const cover = column.geometry.clearCover || 40;
     const raw = cover + tieDia + group.diameter / 2;
     const outline = buildOutline(column);
@@ -515,7 +537,7 @@
   global.App = global.App || {};
   global.App.Geometry = {
     buildOutline, offsetPolygon, classifyEdges, polygonCentroid, perimeter,
-    placeAllBars, placeGroupBars, recomputeSpacing, groupDepth, groupDepthInfo,
+    placeAllBars, placeGroupBars, recomputeSpacing, mainTieDiameter, groupDepth, groupDepthInfo,
     maxSafeDepth, safeDepth, insetShapeForGroup, nearestPointOnPolygon,
     nearestPointOnCircle, snapToRing, polygonArea, grossAreaMm2,
     groupPositions, resolveBars, resolveTieAnchor,

@@ -13,9 +13,80 @@
 
   const state = global.App.state;
   const bus = global.App.bus;
+  const Geometry = global.App.Geometry;
   const { ColumnTypes, CONCRETE_GRADES, STEEL_GRADES, DESIGN_CODES, BAR_DIAMETERS } = global.App;
 
   const root = () => document.getElementById('properties-body');
+
+  // ---- cross-tie anchor helpers -----------------------------------------
+  // A resolved bar (from Geometry.resolveBars) is identified by
+  // {groupId, indexInGroup} — the same shape a cross-tie leg's anchorA/
+  // anchorB already use (see column.js's tie schema notes). These turn
+  // that identity into a stable <select> option value/back again, so the
+  // "path of bars" a cross-tie connects is directly editable here instead
+  // of only pickable on the canvas.
+
+  function anchorKey(anchor) {
+    return `${anchor.groupId}::${anchor.indexInGroup}`;
+  }
+
+  function parseAnchorKey(key) {
+    const i = key.lastIndexOf('::');
+    return { groupId: key.slice(0, i), indexInGroup: Number(key.slice(i + 2)) };
+  }
+
+  function sameAnchor(a, b) {
+    return !!a && !!b && a.groupId === b.groupId && a.indexInGroup === b.indexInGroup;
+  }
+
+  /** Human-readable bar identity — mark number (per bar GROUP, matching
+   *  the mark badges already drawn on the cross-section) + position
+   *  within that group + diameter, e.g. "Mark 1 · bar 2/4 — T20". */
+  function barLabel(b) {
+    return `Mark ${b.markNumber} · bar ${b.indexInGroup + 1}/${b.countInGroup} — T${b.diameter}`;
+  }
+
+  /** First bar pair in a config that isn't already connected by an
+   *  existing cross-tie leg — used to seed a sensible default when adding
+   *  a new cross-tie from the panel (mirrors canvas.js's own duplicate-
+   *  pair guard, so a panel-created tie can never silently duplicate one
+   *  a canvas pick already made). Returns null once every pair in the
+   *  column is already connected. */
+  function pickDefaultCrossPair(resolvedBars, existingLegs) {
+    for (let i = 0; i < resolvedBars.length; i++) {
+      for (let j = i + 1; j < resolvedBars.length; j++) {
+        const a = resolvedBars[i], b = resolvedBars[j];
+        const dup = existingLegs.some((leg) => leg.role === 'cross'
+          && ((sameAnchor(leg.anchorA, a) && sameAnchor(leg.anchorB, b)) || (sameAnchor(leg.anchorA, b) && sameAnchor(leg.anchorB, a))));
+        if (!dup) {
+          return {
+            anchorA: { groupId: a.groupId, indexInGroup: a.indexInGroup },
+            anchorB: { groupId: b.groupId, indexInGroup: b.indexInGroup },
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** <option> list for one anchor dropdown: every resolved bar except the
+   *  one currently occupying the OTHER end of the same leg (a cross-tie
+   *  can't connect a bar to itself). If the currently-selected anchor no
+   *  longer resolves to a real bar (stale — its group was deleted or
+   *  shrunk, same case calc.js's tieWeight() already reports as a
+   *  warning), it's kept as a visible disabled placeholder instead of
+   *  silently jumping to a different bar out from under the user. */
+  function anchorOptionsHtml(resolvedBars, selectedAnchor, excludeAnchor) {
+    const stale = selectedAnchor && !resolvedBars.some((b) => sameAnchor(b, selectedAnchor));
+    const staleOption = stale ? `<option value="${anchorKey(selectedAnchor)}" selected disabled>⚠ missing bar — re-pick</option>` : '';
+    const opts = resolvedBars
+      .filter((b) => !(excludeAnchor && sameAnchor(b, excludeAnchor)))
+      .map((b) => {
+        const sel = selectedAnchor && sameAnchor(b, selectedAnchor);
+        return `<option value="${anchorKey(b)}" ${sel ? 'selected' : ''}>${barLabel(b)}</option>`;
+      }).join('');
+    return staleOption + opts;
+  }
 
   function fieldNumber(label, value, unit, onChange, extra = {}) {
     const id = 'f_' + Math.random().toString(36).slice(2, 8);
@@ -51,6 +122,11 @@
     const typeOptions = Object.keys(ColumnTypes).map((key) => ({ value: key, text: ColumnTypes[key].label }));
     const geoSchema = ColumnTypes[col.type];
     global.App.ColumnModel.normalizeTies(col); // old saved projects may still have the single-object tie shape
+    // Resolved once per render — the same effective bar list (auto layout
+    // merged with any Phase 5 manual drag) the drawing and calc engine
+    // use, so the tie/bar-path editor below always shows real, current
+    // bar identities, never stale ones.
+    const resolvedBars = Geometry.resolveBars(col).bars;
 
     el.innerHTML = `
       <div class="panel-section">
@@ -83,8 +159,8 @@
 
       <div class="panel-section">
         <div class="section-collapse"><h4>Ties / Stirrups</h4></div>
-        <div class="field-hint" style="margin-bottom:8px;">Cross-ties are added by picking two bars on the drawing (canvas → Placement Tools → "+ Cross-Tie") — they always attach to Configuration 1 below.</div>
-        <div id="tie-configs">${col.ties.map((cfg, i) => tieConfigRow(cfg, i, col)).join('')}</div>
+        <div class="field-hint" style="margin-bottom:8px;">Cross-ties restrain specific longitudinal bars — pick two bars on the drawing (canvas → Placement Tools → "+ Cross-Tie", always adds to Configuration 1), or add/edit them directly per configuration below.</div>
+        <div id="tie-configs">${col.ties.map((cfg, i) => tieConfigRow(cfg, i, col, resolvedBars)).join('')}</div>
         <button class="btn btn-block" id="btn-add-tie-config" style="margin-top:6px;">+ Add Tie Configuration</button>
       </div>
 
@@ -98,7 +174,7 @@
       </div>
     `;
 
-    bindInputs(col);
+    bindInputs(col, resolvedBars);
   }
 
   function infoIcon() {
@@ -125,12 +201,46 @@
       </div>`;
   }
 
-  function tieConfigRow(config, index, col) {
+  function tieConfigRow(config, index, col, resolvedBars) {
     const mainLeg = (config.legs || []).find((l) => l.role === 'main');
     const crossLegs = (config.legs || []).filter((l) => l.role === 'cross');
     const diamOptions = BAR_DIAMETERS.filter((d) => d <= 12).map((d) => `<option value="${d}" ${d === config.diameter ? 'selected' : ''}>${d}mm</option>`).join('');
     const hookOptions = [135, 90].map((a) => `<option value="${a}" ${a === config.hook ? 'selected' : ''}>${a}°</option>`).join('');
     const shapeOptions = mainLeg ? ['rectangular', 'circular'].map((s) => `<option value="${s}" ${s === mainLeg.shape ? 'selected' : ''}>${s}</option>`).join('') : '';
+
+    // Main hoop's "path" is every longitudinal bar in the column — every
+    // bar group is placed on some inset ring of the same outline (there's
+    // no interior/core bar placement mode in this app), so the main
+    // perimeter tie geometrically restrains all of them, always. That's
+    // shown here for visibility (this IS the tie's real path), but isn't
+    // a per-bar picklist the way cross-ties are — there's nothing to
+    // choose, the main hoop encloses the whole section by definition.
+    const mainPathHtml = mainLeg ? `
+      <div class="field-hint" style="margin-top:2px;">
+        Path: encloses all ${resolvedBars.length} longitudinal bar(s) — marks ${Array.from(new Set(resolvedBars.map((b) => b.markNumber))).sort((a, b) => a - b).join(', ') || '—'}.
+      </div>` : '';
+
+    const crossLegRows = crossLegs.map((leg) => {
+      const stale = (!leg.anchorA || !resolvedBars.some((b) => sameAnchor(b, leg.anchorA)))
+        || (!leg.anchorB || !resolvedBars.some((b) => sameAnchor(b, leg.anchorB)));
+      return `
+        <div data-cross-leg-id="${leg.id}" style="border:1px dashed var(--border); border-radius:var(--radius-sm, 4px); padding:6px 8px; margin-bottom:6px;">
+          <div class="field-row" style="align-items:flex-end;">
+            <div class="field" style="flex:1;">
+              <label>Bar A</label>
+              <select data-cross-anchor="A" data-tie-leg="${leg.id}" data-tie-config="${config.id}">${anchorOptionsHtml(resolvedBars, leg.anchorA, leg.anchorB)}</select>
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Bar B</label>
+              <select data-cross-anchor="B" data-tie-leg="${leg.id}" data-tie-config="${config.id}">${anchorOptionsHtml(resolvedBars, leg.anchorB, leg.anchorA)}</select>
+            </div>
+            <button class="ci-action-btn danger" data-remove-tie-leg="${leg.id}" data-tie-config="${config.id}" title="Remove this cross-tie" style="margin-bottom:10px;">✕</button>
+          </div>
+          ${stale ? `<div class="notice" style="margin-top:4px; border-color:var(--warning);">${infoIcon()}<span>This cross-tie's bar no longer exists (group deleted or shrunk) — pick a replacement above or remove it.</span></div>` : ''}
+        </div>`;
+    }).join('');
+
+    const canAddCross = resolvedBars.length >= 2;
 
     return `
       <div data-tie-config-id="${config.id}" style="border:1px solid var(--border); border-radius:var(--radius-md); padding:10px; margin-bottom:8px;">
@@ -148,20 +258,16 @@
         </div>
         <div class="field"><label>End Zone Length</label><input type="number" min="100" step="10" value="${config.endZoneLength}" data-tie-config-field="endZoneLength" /></div>
         ${mainLeg
-          ? `<div class="field"><label>Main Hoop Shape</label><select data-tie-leg-shape="${mainLeg.id}">${shapeOptions}</select></div>`
+          ? `<div class="field"><label>Main Hoop Shape</label><select data-tie-leg-shape="${mainLeg.id}">${shapeOptions}</select></div>${mainPathHtml}`
           : `<div class="notice">${infoIcon()}<span>No main perimeter hoop in this configuration — cross-tie legs only.</span></div>`}
-        ${crossLegs.length ? `
-          <div class="field-hint" style="margin-top:8px; margin-bottom:4px;">Cross-ties (${crossLegs.length}):</div>
-          ${crossLegs.map((leg) => `
-            <div style="display:flex; align-items:center; justify-content:space-between; font-size:11px; color:var(--text-secondary); padding:3px 0;">
-              <span>bar …${String(leg.anchorA.groupId || '').slice(-4)}#${leg.anchorA.indexInGroup} ↔ …${String(leg.anchorB.groupId || '').slice(-4)}#${leg.anchorB.indexInGroup}</span>
-              <button class="ci-action-btn danger" data-remove-tie-leg="${leg.id}" data-tie-config="${config.id}" title="Remove this cross-tie">✕</button>
-            </div>`).join('')}
-        ` : ''}
+        <div class="field-hint" style="margin-top:8px; margin-bottom:4px;">Cross-ties (${crossLegs.length}) — the bars each one restrains:</div>
+        ${crossLegRows}
+        <button class="btn btn-block" data-add-cross-tie="${config.id}" ${canAddCross ? '' : 'disabled'} style="margin-top:2px;">+ Add Cross-Tie to this Configuration</button>
+        ${!canAddCross ? `<div class="field-hint">Needs at least 2 longitudinal bars in the column first.</div>` : ''}
       </div>`;
   }
 
-  function bindInputs(col) {
+  function bindInputs(col, resolvedBars) {
     root().querySelectorAll('[data-bind]').forEach((input) => {
       input.addEventListener('change', () => {
         const path = input.dataset.bind;
@@ -278,6 +384,56 @@
         state.updateColumn(col.id, { ties: col.ties });
         render();
         global.App.Toast.show('Cross-tie removed');
+      });
+    });
+
+    // Editable cross-tie bar paths: changing either dropdown re-anchors
+    // that end of the leg to a different resolved bar. Same duplicate-
+    // pair guard as canvas.js's pick-mode ("A config already connects
+    // these two bars") — scoped to the leg's own configuration, since
+    // that's the unit a tie-diameter/spacing group actually shares.
+    root().querySelectorAll('[data-cross-anchor]').forEach((select) => {
+      select.addEventListener('change', () => {
+        const config = col.ties.find((c) => c.id === select.dataset.tieConfig);
+        const leg = config && (config.legs || []).find((l) => l.id === select.dataset.tieLeg);
+        if (!config || !leg) return;
+        const newAnchor = parseAnchorKey(select.value);
+        const otherAnchor = select.dataset.crossAnchor === 'A' ? leg.anchorB : leg.anchorA;
+        if (sameAnchor(newAnchor, otherAnchor)) {
+          global.App.Toast.show('A cross-tie needs two DIFFERENT bars.', { danger: true });
+          render();
+          return;
+        }
+        const proposedA = select.dataset.crossAnchor === 'A' ? newAnchor : leg.anchorA;
+        const proposedB = select.dataset.crossAnchor === 'B' ? newAnchor : leg.anchorB;
+        const duplicate = config.legs.some((other) => other.id !== leg.id && other.role === 'cross'
+          && ((sameAnchor(other.anchorA, proposedA) && sameAnchor(other.anchorB, proposedB))
+            || (sameAnchor(other.anchorA, proposedB) && sameAnchor(other.anchorB, proposedA))));
+        if (duplicate) {
+          global.App.Toast.show('This configuration already has a cross-tie connecting these two bars.', { danger: true });
+          render();
+          return;
+        }
+        if (select.dataset.crossAnchor === 'A') leg.anchorA = newAnchor; else leg.anchorB = newAnchor;
+        state.updateColumn(col.id, { ties: col.ties });
+        render();
+      });
+    });
+
+    root().querySelectorAll('[data-add-cross-tie]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const config = col.ties.find((c) => c.id === btn.dataset.addCrossTie);
+        if (!config) return;
+        const pair = pickDefaultCrossPair(resolvedBars, config.legs || []);
+        if (!pair) {
+          global.App.Toast.show('Every bar pair in this configuration already has a cross-tie.', { danger: true });
+          return;
+        }
+        config.legs = config.legs || [];
+        config.legs.push({ id: global.App.ColumnModel.nextId(), role: 'cross', anchorA: pair.anchorA, anchorB: pair.anchorB });
+        state.updateColumn(col.id, { ties: col.ties });
+        render();
+        global.App.Toast.show('Cross-tie added — adjust its bars above if needed.');
       });
     });
 

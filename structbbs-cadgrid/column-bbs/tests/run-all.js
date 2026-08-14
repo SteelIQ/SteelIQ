@@ -54,7 +54,19 @@ function approx(a, b, tol) { return Math.abs(a - b) <= tol; }
 // Geometry — outlines, offsetting, placement
 // =========================================================================
 {
-  const rectCol = { type: 'rectangle', geometry: { length: 600, width: 300, clearCover: 40 }, ties: { diameter: 8 } };
+  // Real tie fixture helper — the array-of-configurations shape
+  // ColumnModel.createColumn() actually produces (see column.js), NOT the
+  // old pre-migration scalar { diameter } shape. Using the real shape in
+  // every fixture below is deliberate: a fixture matching the legacy
+  // shape would silently match geometry.js's old (buggy) legacy-shape
+  // read too, which is exactly how the mainTieDiameter() bug this file
+  // now guards against went undetected before.
+  function tieArray(diameter) {
+    return [{ id: 't1', diameter, spacingMiddle: 150, spacingEnd: 100, endZoneLength: 750, hook: 135,
+      legs: [{ id: 'leg1', role: 'main', shape: 'rectangular' }] }];
+  }
+
+  const rectCol = { type: 'rectangle', geometry: { length: 600, width: 300, clearCover: 40 }, ties: tieArray(8) };
   const outline = Geometry.buildOutline(rectCol);
   check('rectangle outline has 4 vertices', outline.vertices.length === 4);
   check('rectangle gross area = 600*300', Geometry.grossAreaMm2(rectCol) === 180000);
@@ -66,15 +78,15 @@ function approx(a, b, tol) { return Math.abs(a - b) <= tol; }
 
   // Bar placement across shapes — no NaNs, correct bar counts.
   [
-    { type: 'rectangle', geometry: { length: 600, width: 300, clearCover: 40 }, ties: { diameter: 8 },
+    { type: 'rectangle', geometry: { length: 600, width: 300, clearCover: 40 }, ties: tieArray(8),
       bars: [{ id: 'g1', diameter: 20, count: 4, placement: 'corner' }, { id: 'g2', diameter: 16, count: 2, placement: 'top' }] },
-    { type: 'square', geometry: { side: 450, clearCover: 40 }, ties: { diameter: 8 },
+    { type: 'square', geometry: { side: 450, clearCover: 40 }, ties: tieArray(8),
       bars: [{ id: 'g1', diameter: 16, count: 6, placement: 'corner' }] }, // overflow beyond 4 vertices
-    { type: 'circular', geometry: { diameter: 500, clearCover: 40 }, ties: { diameter: 8 },
+    { type: 'circular', geometry: { diameter: 500, clearCover: 40 }, ties: tieArray(8),
       bars: [{ id: 'g1', diameter: 16, count: 8, placement: 'middle' }] },
-    { type: 'lshape', geometry: { length: 600, width: 600, flangeThk1: 250, flangeThk2: 250, clearCover: 40 }, ties: { diameter: 8 },
+    { type: 'lshape', geometry: { length: 600, width: 600, flangeThk1: 250, flangeThk2: 250, clearCover: 40 }, ties: tieArray(8),
       bars: [{ id: 'g1', diameter: 20, count: 6, placement: 'corner' }] },
-    { type: 'polygon', geometry: { sides: 6, circumDiameter: 500, clearCover: 40 }, ties: { diameter: 8 },
+    { type: 'polygon', geometry: { sides: 6, circumDiameter: 500, clearCover: 40 }, ties: tieArray(8),
       bars: [{ id: 'g1', diameter: 16, count: 6, placement: 'corner' }] },
   ].forEach((col, i) => {
     const { bars } = Geometry.placeAllBars(col);
@@ -84,7 +96,7 @@ function approx(a, b, tol) { return Math.abs(a - b) <= tol; }
   });
 
   // Inward-offset inversion fix (the Phase 9 bug fix).
-  const tinyCol = { type: 'square', geometry: { side: 150, clearCover: 60 }, ties: { diameter: 10 } };
+  const tinyCol = { type: 'square', geometry: { side: 150, clearCover: 60 }, ties: tieArray(10) };
   const bigGroup = { diameter: 25, count: 4 };
   const info = Geometry.groupDepthInfo(tinyCol, bigGroup);
   check('groupDepthInfo detects an over-large depth (82.5mm on a 150mm section)', info.raw > 75 && info.wasClamped === true);
@@ -92,8 +104,40 @@ function approx(a, b, tol) { return Math.abs(a - b) <= tol; }
   const clampedInset = Geometry.offsetPolygon(clampedOutline.vertices, Geometry.groupDepth(tinyCol, bigGroup));
   const area = Geometry.polygonArea(clampedInset);
   check('clamped inset polygon has positive, sane area (no inversion)', area > 1 && area < 180000);
-  const normalCol = { type: 'rectangle', geometry: { length: 600, width: 300, clearCover: 40 }, ties: { diameter: 8 } };
+  const normalCol = { type: 'rectangle', geometry: { length: 600, width: 300, clearCover: 40 }, ties: tieArray(8) };
   check('normal-sized column is NOT clamped', Geometry.groupDepthInfo(normalCol, { diameter: 20, count: 4 }).wasClamped === false);
+
+  // ---- Regression: groupDepth must use the CONFIGURED main-tie diameter,
+  // not a hardcoded 8mm fallback (the bug found in the Phase 1 audit —
+  // Geometry.groupDepth/groupDepthInfo were still reading the pre-array
+  // column.ties.diameter shape, so every real column's bar ring depth
+  // silently ignored its actual tie diameter). Two otherwise-identical
+  // columns differing only in tie diameter must place bars at
+  // correspondingly different depths from the face.
+  {
+    const group = { diameter: 20, count: 4 };
+    const thinTieCol = { type: 'rectangle', geometry: { length: 600, width: 300, clearCover: 40 }, ties: tieArray(8) };
+    const thickTieCol = { type: 'rectangle', geometry: { length: 600, width: 300, clearCover: 40 }, ties: tieArray(16) };
+    const depthThin = Geometry.groupDepth(thinTieCol, group);
+    const depthThick = Geometry.groupDepth(thickTieCol, group);
+    check('mainTieDiameter resolves the configured main-leg diameter (not a hardcoded 8mm)', Geometry.mainTieDiameter(thickTieCol) === 16);
+    check('groupDepth grows with a larger configured tie diameter (16mm tie sits 8mm deeper than an 8mm tie)', approx(depthThick - depthThin, 8, 1e-9));
+    check('groupDepth = cover + tieDia + bar radius, exactly (40 + 16 + 10 = 66)', approx(depthThick, 66, 1e-9));
+
+    // A config with NO main leg (cross-ties-only group) must not be
+    // mistaken for the main tie — falls back to the 8mm default, same as
+    // "no ties configured at all", rather than reading a cross-tie-only
+    // config's diameter as if it were the enclosing hoop.
+    const crossOnlyConfig = [{ id: 't1', diameter: 25, legs: [{ id: 'leg1', role: 'cross', anchorA: null, anchorB: null }] }];
+    const noMainLegCol = { type: 'rectangle', geometry: { length: 600, width: 300, clearCover: 40 }, ties: crossOnlyConfig };
+    check('a config with only cross-tie legs (no main hoop) is not read as the main tie diameter', Geometry.mainTieDiameter(noMainLegCol) === 8);
+
+    // Old pre-migration scalar shape (a project saved before ties became
+    // an array) must still resolve correctly via normalizeTies(), not
+    // silently fall back to 8mm just because it isn't already an array.
+    const legacyShapeCol = { type: 'rectangle', geometry: { length: 600, width: 300, clearCover: 40 }, ties: { diameter: 14, hook: 135 } };
+    check('legacy pre-array ties shape still resolves its real diameter via normalizeTies', Geometry.mainTieDiameter(legacyShapeCol) === 14);
+  }
 
   // Ring-snapping (Phase 5 drag constraint).
   const insetShape = Geometry.insetShapeForGroup(outline, 58);
@@ -130,6 +174,15 @@ function approx(a, b, tol) { return Math.abs(a - b) <= tol; }
 // Calc — areas, spacing, weights, safety checks, BBS, totals
 // =========================================================================
 {
+  // Deliberately kept in the OLD pre-array ties shape (unlike the
+  // Geometry section above, which now uses the real array shape) — this
+  // is intentional backward-compatibility coverage: Calc.tieWeight() calls
+  // ColumnModel.normalizeTies() as its first line, so this fixture proves
+  // a genuinely old saved project (from before ties became an array)
+  // still produces correct BBS/weight numbers through the real code path,
+  // not just through a test fixture that happens to match. Do not
+  // "helpfully" convert this one to the array shape — that would remove
+  // the one place this suite actually exercises the migration.
   const col = {
     name: 'C1', type: 'rectangle', quantity: 12,
     geometry: { length: 600, width: 300, height: 3000, floorHeight: 3200, clearCover: 40 },
