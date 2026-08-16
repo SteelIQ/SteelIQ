@@ -58,11 +58,15 @@
    *                    bars in order; >2 supported for a custom multi-bar
    *                    wrap, e.g. a diamond tie).
    *   hooks[]          one entry per open end of the leg. A closed 'main'
-   *                    hoop has exactly one loose tail end -> length 1.
-   *                    A 'cross' leg is open at both ends -> length 2
+   *                    hoop (or a 'cross' tie with `closed:true`) has
+   *                    exactly one loose tail end -> length 1. An open
+   *                    'cross' leg is open at both ends -> length 2
    *                    ('A' = path[0], 'B' = path[last]). Each hook:
    *                      end            'A' | 'B'
-   *                      angle          90 | 135 | 180 (deg)
+   *                      angle          any degrees 0-180 — a few common
+   *                                     ones (45/90/135/180) are offered
+   *                                     as quick picks in the Properties
+   *                                     panel, but any value is honored.
    *                      side           main: 'inward' | 'outward'
    *                                       (relative to the section centroid)
    *                                     cross: 'left' | 'right'
@@ -70,12 +74,27 @@
    *                                       direction of travel)
    *                      length         explicit override in mm, or null
    *                                     to keep DevLap.hookLength(dia,angle)
-   *                      zOrientation   'top' | 'bottom' — which face of
-   *                                     the column this hook end points
-   *                                     toward; used only by the 3D view.
+   *                      zOrientation   'all' | 'top' | 'bottom' — which
+   *                                     of this tie's repeated instances
+   *                                     along the column height actually
+   *                                     draw this hook's glyph in the 3D
+   *                                     view (purely a rendering-presence
+   *                                     choice, NOT a bend direction —
+   *                                     the hook's bend is fully described
+   *                                     by angle+side, always drawn flat
+   *                                     within the tie's own plane).
+   *   closed           'cross' only. false (default) = an open leg with
+   *                    two free hooked ends (path[0] to path[last]).
+   *                    true = the leg loops back and closes on its own
+   *                    first bar (path[last] connects back to path[0]) —
+   *                    drawn and detailed like a small closed hoop, with
+   *                    a single hook (hooks[0]) instead of two.
+   *   color            explicit hex override (e.g. '#3ECF8E') for this
+   *                    tie's drawn/rendered color, or null to keep the
+   *                    app's default tie color (gray main / amber cross).
    */
   function defaultHook(end, angle, side, zOrientation) {
-    return { end, angle, side, length: null, zOrientation };
+    return { end, angle, side, length: null, zOrientation: zOrientation || 'all' };
   }
 
   function defaultMainTie(type) {
@@ -88,11 +107,16 @@
       spacingEnd: 100,
       endZoneLength: 750,
       path: [],
-      hooks: [defaultHook('A', 135, 'outward', 'top')],
+      hooks: [defaultHook('A', 135, 'outward', 'all')],
+      color: null,
     };
   }
 
-  function defaultCrossTie(anchorA, anchorB) {
+  /** Builds a cross-tie from an ORDERED path of 2+ bar anchors (a
+   *  straight 2-point leg, or a custom multi-bar wrap). `closed: true`
+   *  loops the leg back onto its own first bar instead of leaving two
+   *  free hooked ends. */
+  function defaultCrossTiePath(path, closed) {
     return {
       id: nextId(),
       role: 'cross',
@@ -101,16 +125,37 @@
       spacingMiddle: 150,
       spacingEnd: 100,
       endZoneLength: 750,
-      path: [anchorA, anchorB].filter(Boolean),
-      hooks: [
-        defaultHook('A', 135, 'left', 'top'),
-        defaultHook('B', 90, 'right', 'bottom'),
-      ],
+      path: (path || []).filter(Boolean),
+      closed: !!closed,
+      hooks: closed
+        ? [defaultHook('A', 135, 'outward', 'all')]
+        : [defaultHook('A', 135, 'left', 'all'), defaultHook('B', 90, 'right', 'all')],
+      color: null,
     };
+  }
+
+  /** Convenience wrapper for the common 2-bar straight cross-tie. */
+  function defaultCrossTie(anchorA, anchorB) {
+    return defaultCrossTiePath([anchorA, anchorB], false);
   }
 
   function defaultTies(type) {
     return [defaultMainTie(type)];
+  }
+
+  /** Back-fills fields introduced in later revisions onto an
+   *  already-flat tie array from an earlier revision of THIS SAME flat
+   *  shape (closed, color; zOrientation's older 'top'/'bottom'-as-bend
+   *  values still parse fine as the new 'top'/'bottom'-as-visibility
+   *  values, so no migration needed there beyond adding 'all' as a new
+   *  option going forward). Safe to call repeatedly. */
+  function backfillTieFields(ties) {
+    ties.forEach((t) => {
+      if (t.color === undefined) t.color = null;
+      if (t.role === 'cross' && t.closed === undefined) t.closed = false;
+      (t.hooks || []).forEach((h) => { if (!h.zOrientation) h.zOrientation = 'all'; });
+    });
+    return ties;
   }
 
   /** Migrates OLDER column.ties shapes into the current flat-array shape,
@@ -124,8 +169,10 @@
   function normalizeTies(column) {
     const current = column.ties;
 
-    // Already flat + current-shape (has `role` on every entry) — no-op.
+    // Already flat + current-shape (has `role` on every entry) — just
+    // back-fill any fields a later revision added.
     if (Array.isArray(current) && current.every((t) => t && (t.role === 'main' || t.role === 'cross'))) {
+      backfillTieFields(current);
       return column;
     }
 
@@ -146,7 +193,8 @@
               spacingEnd: config.spacingEnd || 100,
               endZoneLength: config.endZoneLength || 750,
               path: [],
-              hooks: [defaultHook('A', hookDeg, 'outward', 'top')],
+              hooks: [defaultHook('A', hookDeg, 'outward', 'all')],
+              color: null,
             });
           } else if (leg.role === 'cross') {
             flat.push({
@@ -158,10 +206,12 @@
               spacingEnd: config.spacingEnd || 100,
               endZoneLength: config.endZoneLength || 750,
               path: [leg.anchorA, leg.anchorB].filter(Boolean),
+              closed: false,
               hooks: [
-                defaultHook('A', hookDeg, 'left', 'top'),
-                defaultHook('B', hookDeg === 135 ? 90 : 135, 'right', 'bottom'),
+                defaultHook('A', hookDeg, 'left', 'all'),
+                defaultHook('B', hookDeg === 135 ? 90 : 135, 'right', 'all'),
               ],
+              color: null,
             });
           }
         });
@@ -181,7 +231,8 @@
       spacingEnd: old.spacingEnd || 100,
       endZoneLength: old.endZoneLength || 750,
       path: [],
-      hooks: [defaultHook('A', old.hook || 135, 'outward', 'top')],
+      hooks: [defaultHook('A', old.hook || 135, 'outward', 'all')],
+      color: null,
     }];
     return column;
   }
@@ -264,6 +315,6 @@
   global.App = global.App || {};
   global.App.ColumnModel = {
     createColumn, cloneColumn, defaultGeometry, suggestName, nextId,
-    defaultHook, defaultMainTie, defaultCrossTie, defaultTies, normalizeTies,
+    defaultHook, defaultMainTie, defaultCrossTie, defaultCrossTiePath, defaultTies, normalizeTies,
   };
 })(window);

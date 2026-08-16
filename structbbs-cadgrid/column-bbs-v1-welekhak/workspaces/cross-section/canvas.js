@@ -431,35 +431,88 @@
 
   // ------------------------------------------------------- cross-tie picking
 
-  /** "+ Cross-Tie" mode: click one bar, then a second, to add a brand
-   *  new standalone cross-tie between them (a straight tie restraining
-   *  an internal bar the main hoop's corners don't reach — IS 456
-   *  Cl. 26.5.3.2(c)). Ties are a flat array now (see column.js) — this
-   *  just pushes a new tie object with `path: [a, b]` and default hooks,
-   *  the exact same object the Properties Panel's "+ Add Tie" button
-   *  would create; the Properties Panel is where its diameter, spacing,
-   *  and hook details get tuned afterward. */
+  /** "+ Cross-Tie" mode: click any number of bars to build a path, then
+   *  press Enter to finish (min. 2 bars), or click back on the very
+   *  first bar you picked to CLOSE the tie into a loop (it wraps back
+   *  onto its own starting bar — `closed: true` — and finishes
+   *  immediately, no Enter needed). Esc cancels the whole pick.
+   *
+   *  Two ways into this mode:
+   *   - `crossTiePick.targetTieId === null` — building a brand new
+   *     standalone tie (path buffered locally, only committed on
+   *     finish/close, via the Properties Panel's "+ Cross-Tie" button
+   *     or the dock's own button).
+   *   - `crossTiePick.targetTieId` set — appending picked bars directly
+   *     onto an ALREADY-EXISTING tie's path (the Properties Panel's
+   *     "📍 Pick on Diagram" button next to "+ Add Bar to Path"); each
+   *     click commits immediately to that tie so the Properties panel
+   *     re-render shows it live, and Enter/Esc just leave pick mode. */
   function handleCrossTiePickClick(col, anchor) {
-    if (!crossTiePick.anchorA) {
-      crossTiePick.anchorA = anchor;
-      global.App.Toast.show('Now click the second bar to connect');
-      updateCrossTieButtonState();
+    const targetTie = crossTiePick.targetTieId ? col.ties.find((t) => t.id === crossTiePick.targetTieId) : null;
+    const existingPath = targetTie ? targetTie.path : crossTiePick.path;
+
+    if (existingPath.some((a) => sameAnchor(a, anchor))) {
+      // Clicking the FIRST bar again closes the loop instead of just
+      // being rejected as a duplicate — this is the "close on start"
+      // gesture. Clicking any OTHER already-picked bar is still invalid
+      // (a tie can't pass through the same bar twice).
+      if (sameAnchor(existingPath[0], anchor) && existingPath.length >= 2) {
+        if (targetTie) {
+          targetTie.closed = true;
+          state.updateColumn(col.id, { ties: col.ties });
+          global.App.Toast.show('Tie closed onto its starting bar');
+        } else {
+          finalizeNewCrossTie(col, crossTiePick.path, true);
+        }
+        crossTiePick = null;
+        updateCrossTieButtonState();
+        render();
+        return;
+      }
+      global.App.Toast.show('A tie can\'t pass through the same bar twice.', { danger: true });
       return;
     }
-    const a = crossTiePick.anchorA, b = anchor;
-    if (a.groupId === b.groupId && a.indexInGroup === b.indexInGroup) {
-      global.App.Toast.show('Pick two DIFFERENT bars for a cross-tie.', { danger: true });
-      return;
-    }
-    global.App.ColumnModel.normalizeTies(col);
-    const duplicate = col.ties.some((t) => t.role === 'cross' && t.path && t.path.length === 2
-      && ((sameAnchor(t.path[0], a) && sameAnchor(t.path[1], b)) || (sameAnchor(t.path[0], b) && sameAnchor(t.path[1], a))));
-    if (duplicate) {
-      global.App.Toast.show('A cross-tie already connects these two bars.', { danger: true });
-    } else {
-      col.ties.push(global.App.ColumnModel.defaultCrossTie(a, b));
+
+    if (targetTie) {
+      targetTie.path.push(anchor);
       state.updateColumn(col.id, { ties: col.ties });
-      global.App.Toast.show('Cross-tie added');
+      global.App.Toast.show(`Bar added to path (${targetTie.path.length} so far) — click another, click the first bar to close the loop, or press Enter to finish.`);
+      render();
+    } else {
+      crossTiePick.path.push(anchor);
+      global.App.Toast.show(crossTiePick.path.length === 1
+        ? 'Click the next bar to connect'
+        : `${crossTiePick.path.length} bars picked — click another, click the first bar again to close the loop, or press Enter to finish.`);
+      updateCrossTieButtonState();
+    }
+  }
+
+  /** Commits a brand-new cross-tie from the buffered pick path, guarding
+   *  against an exact duplicate of an existing simple 2-bar tie (a
+   *  longer/closed custom path is always allowed — there's no single
+   *  "the pair" to compare against). */
+  function finalizeNewCrossTie(col, path, closed) {
+    if (path.length < 2) return;
+    global.App.ColumnModel.normalizeTies(col);
+    if (!closed && path.length === 2) {
+      const [a, b] = path;
+      const duplicate = col.ties.some((t) => t.role === 'cross' && !t.closed && t.path && t.path.length === 2
+        && ((sameAnchor(t.path[0], a) && sameAnchor(t.path[1], b)) || (sameAnchor(t.path[0], b) && sameAnchor(t.path[1], a))));
+      if (duplicate) {
+        global.App.Toast.show('A cross-tie already connects these two bars.', { danger: true });
+        return;
+      }
+    }
+    col.ties.push(global.App.ColumnModel.defaultCrossTiePath(path, closed));
+    state.updateColumn(col.id, { ties: col.ties });
+    global.App.Toast.show(closed ? 'Closed cross-tie added' : 'Cross-tie added');
+  }
+
+  function finishCrossTiePick(col) {
+    if (!crossTiePick) return;
+    if (!crossTiePick.targetTieId) {
+      if (crossTiePick.path.length >= 2) finalizeNewCrossTie(col, crossTiePick.path, false);
+      else global.App.Toast.show('Pick at least 2 bars for a cross-tie.', { danger: true });
     }
     crossTiePick = null;
     updateCrossTieButtonState();
@@ -474,8 +527,8 @@
       crossTiePick = null;
       global.App.Toast.show('Cross-tie picking cancelled');
     } else {
-      crossTiePick = { colId: col.id, anchorA: null };
-      global.App.Toast.show('Click the first bar for a new cross-tie');
+      crossTiePick = { colId: col.id, targetTieId: null, path: [] };
+      global.App.Toast.show('Click bars to build a tie path — Enter to finish, or click the 1st bar again to close the loop');
     }
     updateCrossTieButtonState();
   }
@@ -485,9 +538,25 @@
     if (!btn) return;
     const active = !!crossTiePick;
     btn.classList.toggle('active', active);
-    btn.textContent = active
-      ? (crossTiePick.anchorA ? 'Click 2nd bar… (Esc to cancel)' : 'Click 1st bar… (Esc to cancel)')
-      : '+ Cross-Tie (pick 2 bars)';
+    if (!active) { btn.textContent = '+ Cross-Tie (pick bars)'; return; }
+    const n = crossTiePick.targetTieId
+      ? (col_getTiePathLength(crossTiePick) || 0)
+      : crossTiePick.path.length;
+    btn.textContent = n === 0
+      ? 'Click 1st bar… (Esc to cancel)'
+      : `${n} picked… Enter to finish, click 1st bar to close (Esc to cancel)`;
+  }
+
+  /** crossTiePick.targetTieId mode doesn't buffer its own path — the path
+   *  lives on the real tie object, which this dock button has no direct
+   *  handle to (only the column does). Best-effort length read for the
+   *  button label; falls back to 0 rather than throwing if state isn't
+   *  reachable at the moment this is called. */
+  function col_getTiePathLength(pick) {
+    const col = state.getSelected && state.getSelected();
+    if (!col || col.id !== pick.colId) return 0;
+    const tie = (col.ties || []).find((t) => t.id === pick.targetTieId);
+    return tie ? tie.path.length : 0;
   }
 
   function round1(v) { return Math.round(v * 10) / 10; }
@@ -566,6 +635,8 @@
       if (e.key === 'Escape') {
         if (crossTiePick) { crossTiePick = null; updateCrossTieButtonState(); global.App.Toast.show('Cross-tie picking cancelled'); }
         if (drawState) cancelDrawMode();
+      } else if (crossTiePick && e.key === 'Enter') {
+        withSelected((col) => finishCrossTiePick(col))();
       } else if (drawState && e.key === 'Enter') {
         finishDrawing();
       } else if (drawState && e.key === 'Backspace') {
@@ -747,6 +818,23 @@
 
   // -------------------------------------------------------------------- init
 
+  /** Enters pick mode targeted at APPENDING to an already-existing tie's
+   *  path — called from the Properties Panel's "📍 Pick on Diagram"
+   *  button (next to "+ Add Bar to Path"). Switches to the Cross-Section
+   *  tab first if it isn't already active, since picking happens on the
+   *  canvas. Each bar clicked while this is active is committed straight
+   *  onto the real tie (see handleCrossTiePickClick) rather than buffered
+   *  — Enter or Esc just leave pick mode afterward. */
+  function startCrossTiePathPick(colId, tieId) {
+    const tab = document.querySelector('.ws-tab[data-tab="cross-section"]');
+    if (tab && !tab.classList.contains('active')) tab.click();
+    if (drawState) { global.App.Toast.show('Finish or cancel drawing the outline first.', { danger: true }); return; }
+    crossTiePick = { colId, targetTieId: tieId, path: [] };
+    global.App.Toast.show('Click bars on the diagram to add to this tie\'s path — click the first bar to close the loop, Enter/Esc when done');
+    updateCrossTieButtonState();
+    render();
+  }
+
   function init() {
     if (global.App.CadGrid) global.App.CadGrid.init();
     initPanZoom();
@@ -759,5 +847,5 @@
   }
 
   global.App = global.App || {};
-  global.App.Canvas = { init, render, getColumnPngDataUrl };
+  global.App.Canvas = { init, render, getColumnPngDataUrl, startCrossTiePathPick };
 })(window);

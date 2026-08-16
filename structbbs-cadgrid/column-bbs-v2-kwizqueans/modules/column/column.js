@@ -30,62 +30,110 @@
   const SWATCH_COLORS = ['#FF6A3D', '#34D6C4', '#E4D34F', '#3ECF8E', '#7CA8FF', '#C77DFF', '#FF8FA3'];
 
   /**
-   * Tie data model (nested/cross-tie support).
+   * Tie data model — FLAT, one entry per physical tie.
    * -----------------------------------------------------------------------
-   * column.ties is an ARRAY of tie CONFIGURATIONS (almost always just one,
-   * but supports rare cases of two genuinely different diameter/spacing
-   * groups on the same column). Each configuration shares one diameter,
-   * spacing, and hook angle across all of its LEGS — matching how a real
-   * tie schedule reads (e.g. "3-#3 @ 5" (6 sets), @10" middle" means one
-   * #3 configuration with 3 legs, repeated as a "set" at every level).
+   * column.ties is a flat array of individual ties. Each tie is fully
+   * self-contained: its own diameter, hook angle, and spacing/zone
+   * pattern — NOT shared via a "configuration" grouping (that grouping
+   * used to force every cross-tie to match its enclosing hoop's
+   * diameter/spacing, which doesn't match real detailing, where a
+   * cross-tie is often — but not always — a different size).
    *
-   * legs[]: exactly one `role:'main'` leg (the closed perimeter hoop —
-   * every column has this) plus zero or more `role:'cross'` legs (a
-   * straight tie between two specific longitudinal bars, restraining an
-   * internal bar the main hoop's corners don't reach — IS 456
-   * Cl. 26.5.3.2(c)). A cross leg's anchors reference bars by
-   * {groupId, indexInGroup}, resolved against Geometry.resolveBars() at
-   * render/calc time — NOT baked coordinates, so a cross-tie stays
-   * attached to "that bar" even if the column is later resized.
+   * role: 'main' — the closed perimeter hoop. Every column needs exactly
+   *   one somewhere in column.ties (calc.js's runSafetyChecks() flags a
+   *   column with none). `shape` only applies to a main tie.
+   * role: 'cross' — a straight tie between two specific longitudinal
+   *   bars, restraining an internal bar the main hoop's corners don't
+   *   reach (IS 456 Cl. 26.5.3.2(c)). `anchorA`/`anchorB` reference bars
+   *   by {groupId, indexInGroup}, resolved against Geometry.resolveBars()
+   *   at render/calc time — NOT baked coordinates, so a cross-tie stays
+   *   attached to "that bar" even if the column is later resized.
+   *
+   * Every tie — main or cross — carries its own spacingMiddle/spacingEnd/
+   * endZoneLength, so Calc.tieZones()/tieInstances() (which only ever
+   * read those three fields, never `role`) work identically on either
+   * kind without special-casing. By default a new cross-tie is seeded
+   * with the same spacing as the column's main tie (so it repeats at the
+   * same elevations, matching today's visible behavior) — nothing stops
+   * a user giving it a different pattern later, unlike the old model.
    */
-  function defaultTieLeg(type) {
-    return { id: nextId(), role: 'main', shape: type === 'circular' ? 'circular' : 'rectangular' };
-  }
-
-  function defaultTieConfig(type) {
-    return {
+  function defaultTie(type, overrides = {}) {
+    return Object.assign({
       id: nextId(),
+      role: 'main',
       diameter: 8,
+      hook: 135,
       spacingMiddle: 150,
       spacingEnd: 100,
       endZoneLength: 750,
-      hook: 135,
-      legs: [defaultTieLeg(type)],
-    };
+      shape: type === 'circular' ? 'circular' : 'rectangular',
+    }, overrides);
   }
 
-  function defaultTieConfigs(type) {
-    return [defaultTieConfig(type)];
+  function defaultTies(type) {
+    return [defaultTie(type)];
   }
 
-  /** Migrates an OLD single-object column.ties (pre-nested-tie-support
-   *  projects) into the new array-of-configs shape, in place. Safe to call
-   *  on an already-migrated column (no-op). Every module that reads
+  /** True once column.ties is the flat shape (every entry has its own
+   *  `role` directly, no `legs` array) — the thing every consumer below
+   *  ultimately wants, and the thing normalizeTies() guarantees on exit. */
+  function isFlatTieShape(ties) {
+    return Array.isArray(ties) && ties.every((t) => t && !Array.isArray(t.legs) && (t.role === 'main' || t.role === 'cross'));
+  }
+
+  /** Migrates column.ties to the current flat shape, in place, from EITHER
+   *  historical generation:
+   *   1. pre-array scalar object (oldest saves — a single {diameter,...})
+   *   2. array-of-configurations-containing-legs (the Phase 2 tie-
+   *      detailing shape — one config object per diameter/spacing group,
+   *      each holding a `legs[]` of main/cross entries that shared that
+   *      config's diameter/spacing/hook)
+   *  ...into the current flat array-of-ties shape. Idempotent — a no-op
+   *  once column.ties is already flat. Every module that reads
    *  column.ties should call this defensively first, the same way
    *  loadAnalysisPanel.js's ensureLoadAnalysisFields() back-fills
-   *  member/loads on old saves. */
+   *  member/loads on old saves — so every existing call site keeps
+   *  working unchanged across BOTH schema migrations without needing to
+   *  know which generation a loaded project happens to be. */
   function normalizeTies(column) {
-    if (Array.isArray(column.ties)) return column;
-    const old = column.ties || {};
-    column.ties = [{
-      id: nextId(),
-      diameter: old.diameter || 8,
-      spacingMiddle: old.spacingMiddle || 150,
-      spacingEnd: old.spacingEnd || 100,
-      endZoneLength: old.endZoneLength || 750,
-      hook: old.hook || 135,
-      legs: [{ id: nextId(), role: 'main', shape: old.shape === 'polygon-cross' ? 'rectangular' : (old.shape || 'rectangular') }],
-    }];
+    if (isFlatTieShape(column.ties)) return column;
+
+    // Generation 1 -> 2: pre-array scalar object -> one config-with-legs.
+    if (!Array.isArray(column.ties)) {
+      const old = column.ties || {};
+      column.ties = [{
+        id: nextId(),
+        diameter: old.diameter || 8,
+        spacingMiddle: old.spacingMiddle || 150,
+        spacingEnd: old.spacingEnd || 100,
+        endZoneLength: old.endZoneLength || 750,
+        hook: old.hook || 135,
+        legs: [{ id: nextId(), role: 'main', shape: old.shape === 'polygon-cross' ? 'rectangular' : (old.shape || 'rectangular') }],
+      }];
+    }
+
+    // Generation 2 -> 3: configs-with-legs -> flat. Every leg in a config
+    // becomes its own tie, inheriting that config's diameter/hook/spacing
+    // — a lossless, purely mechanical unbundling (nothing here changes
+    // any actual value, only where it's stored).
+    const flat = [];
+    column.ties.forEach((config) => {
+      (config.legs || []).forEach((leg) => {
+        flat.push({
+          id: leg.id,
+          role: leg.role,
+          diameter: config.diameter,
+          hook: config.hook,
+          spacingMiddle: config.spacingMiddle,
+          spacingEnd: config.spacingEnd,
+          endZoneLength: config.endZoneLength,
+          shape: leg.shape,
+          anchorA: leg.anchorA,
+          anchorB: leg.anchorB,
+        });
+      });
+    });
+    column.ties = flat.length ? flat : defaultTies('rectangle');
     return column;
   }
 
@@ -128,7 +176,7 @@
       bars: [
         { id: nextId(), diameter: 16, count: 4, placement: 'corner', manualPositions: null },
       ],
-      ties: defaultTieConfigs(type),
+      ties: defaultTies(type),
       notes: '',
       status: 'draft', // draft | checked | warning
       createdAt: Date.now(),
@@ -167,6 +215,6 @@
   global.App = global.App || {};
   global.App.ColumnModel = {
     createColumn, cloneColumn, defaultGeometry, suggestName, nextId,
-    defaultTieLeg, defaultTieConfig, defaultTieConfigs, normalizeTies,
+    defaultTie, defaultTies, isFlatTieShape, normalizeTies,
   };
 })(window);

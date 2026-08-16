@@ -207,22 +207,41 @@
         }
         let spanMm = 0;
         for (let i = 0; i < points.length - 1; i++) spanMm += Geometry.dist(points[i], points[i + 1]);
-        const interiorBends = Math.max(0, points.length - 2);
-        const hookA = (tie.hooks || []).find((h) => h.end === 'A') || { angle: 135 };
-        const hookB = (tie.hooks || []).find((h) => h.end === 'B') || { angle: 90 };
-        const angleA = seismic135 ? 135 : (hookA.angle || 135);
-        const angleB = seismic135 ? 135 : (hookB.angle || 90);
-        const hookLenA = DevLap.effectiveHookLength({ angle: angleA, length: hookA.length }, tieDia);
-        const hookLenB = DevLap.effectiveHookLength({ angle: angleB, length: hookB.length }, tieDia);
-        const cuttingLengthMm = spanMm - interiorBends * DevLap.bendDeduction(tieDia, 90) + hookLenA + hookLenB;
+
+        let cuttingLengthMm, noteText, reportAngle;
+        if (tie.closed && points.length >= 3) {
+          // Loops back onto its own first bar — a closed leg, weight the
+          // same way a main hoop is: full loop perimeter (including the
+          // closing segment back to point 0) minus a bend deduction at
+          // EVERY vertex (all of them are now real bends, not just the
+          // interior ones), plus a single overlap hook.
+          spanMm += Geometry.dist(points[points.length - 1], points[0]);
+          const hook = (tie.hooks && tie.hooks[0]) || { angle: 135 };
+          const angle = seismic135 ? 135 : (hook.angle || 135);
+          const hookLen = DevLap.effectiveHookLength({ angle, length: hook.length }, tieDia);
+          cuttingLengthMm = spanMm - points.length * DevLap.bendDeduction(tieDia, 90) + hookLen;
+          noteText = `Cross-tie, closed loop — path through ${points.length} bar(s), closes back onto its own start + one ${angle}° hook. No Z-offset modeled.`;
+          reportAngle = angle;
+        } else {
+          const interiorBends = Math.max(0, points.length - 2);
+          const hookA = (tie.hooks || []).find((h) => h.end === 'A') || { angle: 135 };
+          const hookB = (tie.hooks || []).find((h) => h.end === 'B') || { angle: 90 };
+          const angleA = seismic135 ? 135 : (hookA.angle || 135);
+          const angleB = seismic135 ? 135 : (hookB.angle || 90);
+          const hookLenA = DevLap.effectiveHookLength({ angle: angleA, length: hookA.length }, tieDia);
+          const hookLenB = DevLap.effectiveHookLength({ angle: angleB, length: hookB.length }, tieDia);
+          cuttingLengthMm = spanMm - interiorBends * DevLap.bendDeduction(tieDia, 90) + hookLenA + hookLenB;
+          noteText = `Cross-tie — path through ${points.length} bar(s) (${Math.round(spanMm)}mm total span) + ${angleA}°/${angleB}° end hooks. No Z-offset modeled.`;
+          reportAngle = angleA;
+        }
         const weightPerTieKg = unitWt * (cuttingLengthMm / 1000);
         const totalTieKg = weightPerTieKg * tieCount;
         totalKg += totalTieKg;
         rows.push({
-          tieIndex: tieIdx, tieId: tie.id, kind: 'cross', diameter: tieDia, hookAngle: angleA,
+          tieIndex: tieIdx, tieId: tie.id, kind: 'cross', diameter: tieDia, hookAngle: reportAngle,
           tieCount, ringLengthMm: null, cuttingLengthMm: Math.round(cuttingLengthMm),
           unitWeightKgPerM: unitWt, weightPerTieKg, totalKg: totalTieKg,
-          note: `Cross-tie — path through ${points.length} bar(s) (${Math.round(spanMm)}mm total span) + ${angleA}°/${angleB}° end hooks. No Z-offset modeled.`,
+          note: noteText,
         });
       }
     });

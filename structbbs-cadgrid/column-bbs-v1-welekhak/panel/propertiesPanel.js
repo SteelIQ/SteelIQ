@@ -206,17 +206,36 @@
       </div>`;
   }
 
-  const HOOK_ANGLES = [90, 135, 180];
+  const HOOK_ANGLES = [45, 90, 135, 180];
+  const TIE_COLOR_SWATCHES = [
+    { value: '', text: 'Default', swatch: null },
+    { value: '#8d8f93', text: 'Gray', swatch: '#8d8f93' },
+    { value: '#E4A83D', text: 'Amber', swatch: '#E4A83D' },
+    { value: '#3ECF8E', text: 'Green', swatch: '#3ECF8E' },
+    { value: '#7CA8FF', text: 'Blue', swatch: '#7CA8FF' },
+    { value: '#FF6A3D', text: 'Orange', swatch: '#FF6A3D' },
+    { value: '#C77DFF', text: 'Purple', swatch: '#C77DFF' },
+    { value: '#FF6B9D', text: 'Pink', swatch: '#FF6B9D' },
+  ];
 
-  /** One hook's editable fields — angle, which side of the leg it bends
-   *  toward, an explicit length override (blank = auto via
-   *  DevLap.effectiveHookLength), and which face of the column it points
-   *  toward in the 3D view. `sideOptions` differs by role: a main hoop's
-   *  single hook is inward/outward relative to the section centroid; a
-   *  cross-tie's two end hooks are left/right relative to its own path
-   *  direction of travel. */
+  /** One hook's editable fields — angle (a few common quick-picks, plus
+   *  any custom degree value via the adjoining number field — both write
+   *  to the same `hook.angle`, so picking a quick value fills the number
+   *  box and typing a custom one is honored even if it isn't in the
+   *  list), which side of the leg it bends toward, an explicit length
+   *  override (blank = auto via DevLap.effectiveHookLength), and which
+   *  of this tie's repeated levels along the column height actually draw
+   *  this hook's glyph in the 3D view (a rendering-presence choice only —
+   *  it has no effect on the hook's bend direction, which is fully
+   *  described by angle+side and always drawn flat within the tie's own
+   *  plane; see column.js's tie schema notes). `sideOptions` differs by
+   *  role: a main hoop's single hook is inward/outward relative to the
+   *  section centroid; a cross-tie's end hooks are left/right relative to
+   *  its own path direction of travel. */
   function hookFieldRow(hook, tieId, sideOptions) {
-    const angleOpts = HOOK_ANGLES.map((a) => `<option value="${a}" ${a === hook.angle ? 'selected' : ''}>${a}°</option>`).join('');
+    const isQuickAngle = HOOK_ANGLES.includes(hook.angle);
+    const angleOpts = HOOK_ANGLES.map((a) => `<option value="${a}" ${a === hook.angle ? 'selected' : ''}>${a}°</option>`).join('')
+      + `<option value="custom" ${isQuickAngle ? '' : 'selected'}>Custom…</option>`;
     const sideOpts = sideOptions.map((s) => `<option value="${s.value}" ${s.value === hook.side ? 'selected' : ''}>${s.text}</option>`).join('');
     const endLabel = hook.end === 'A' ? 'Start' : hook.end === 'B' ? 'End' : '';
     return `
@@ -224,17 +243,33 @@
         ${endLabel ? `<div class="field-hint" style="margin-bottom:2px;">Hook — ${endLabel}</div>` : ''}
         <div class="field-row">
           <div class="field"><label>Angle</label><select data-tie-id="${tieId}" data-hook-end="${hook.end}" data-hook-field="angle">${angleOpts}</select></div>
-          <div class="field"><label>Side</label><select data-tie-id="${tieId}" data-hook-end="${hook.end}" data-hook-field="side">${sideOpts}</select></div>
+          <div class="field"><label>${isQuickAngle ? 'Custom (if selected above)' : 'Custom angle'}</label><input type="number" min="0" max="180" step="1" value="${isQuickAngle ? '' : hook.angle}" placeholder="e.g. 60" data-tie-id="${tieId}" data-hook-end="${hook.end}" data-hook-field="customAngle" /></div>
         </div>
         <div class="field-row">
+          <div class="field"><label>Side</label><select data-tie-id="${tieId}" data-hook-end="${hook.end}" data-hook-field="side">${sideOpts}</select></div>
           <div class="field"><label>Length (blank = auto)</label><input type="number" min="0" step="5" value="${hook.length == null ? '' : hook.length}" placeholder="auto" data-tie-id="${tieId}" data-hook-end="${hook.end}" data-hook-field="length" /></div>
-          <div class="field"><label>3D: points toward</label>
-            <select data-tie-id="${tieId}" data-hook-end="${hook.end}" data-hook-field="zOrientation">
-              <option value="top" ${hook.zOrientation !== 'bottom' ? 'selected' : ''}>Top of column</option>
-              <option value="bottom" ${hook.zOrientation === 'bottom' ? 'selected' : ''}>Bottom of column</option>
-            </select>
-          </div>
         </div>
+        <div class="field">
+          <label>3D: show this hook at</label>
+          <select data-tie-id="${tieId}" data-hook-end="${hook.end}" data-hook-field="zOrientation">
+            <option value="all" ${(hook.zOrientation || 'all') === 'all' ? 'selected' : ''}>Every level</option>
+            <option value="top" ${hook.zOrientation === 'top' ? 'selected' : ''}>Top of column only</option>
+            <option value="bottom" ${hook.zOrientation === 'bottom' ? 'selected' : ''}>Bottom of column only</option>
+          </select>
+        </div>
+      </div>`;
+  }
+
+  /** Predefined color swatches + a native color picker for a custom hex —
+   *  `tie.color` is null (app default) or an explicit hex string. */
+  function colorFieldRow(tie) {
+    const isPreset = TIE_COLOR_SWATCHES.some((s) => s.value === (tie.color || ''));
+    const opts = TIE_COLOR_SWATCHES.map((s) => `<option value="${s.value}" ${s.value === (tie.color || '') ? 'selected' : ''}>${s.text}</option>`).join('')
+      + `<option value="custom" ${isPreset ? '' : 'selected'}>Custom…</option>`;
+    return `
+      <div class="field-row" style="align-items:flex-end;">
+        <div class="field"><label>Color</label><select data-tie-field="colorPreset" data-tie-id="${tie.id}">${opts}</select></div>
+        <div class="field"><input type="color" value="${tie.color || '#8d8f93'}" data-tie-field="colorCustom" data-tie-id="${tie.id}" style="height:34px; padding:2px;" title="Custom color" /></div>
       </div>`;
   }
 
@@ -254,9 +289,9 @@
       // nothing to choose, the hoop encloses the whole section by definition.
       const pathHint = `
         <div class="field-hint" style="margin-top:2px;">
-          Path: encloses all ${resolvedBars.length} longitudinal bar(s) — marks ${Array.from(new Set(resolvedBars.map((b) => b.markNumber))).sort((a, b) => a - b).join(', ') || '—'}.
+          Path: encloses all ${resolvedBars.length} longitudinal bar(s) — marks ${Array.from(new Set(resolvedBars.map((b) => b.markNumber))).sort((a, b) => a - b).join(', ') || '—'}. Hook is drawn around the nearest corner bar.
         </div>`;
-      const hook = (tie.hooks && tie.hooks[0]) || global.App.ColumnModel.defaultHook('A', 135, 'outward', 'top');
+      const hook = (tie.hooks && tie.hooks[0]) || global.App.ColumnModel.defaultHook('A', 135, 'outward', 'all');
       bodyHtml = `
         <div class="field"><label>Shape</label><select data-tie-field="shape" data-tie-id="${tie.id}">${shapeOptions}</select></div>
         ${pathHint}
@@ -268,22 +303,43 @@
       const pathRows = path.map((anchor, i) => `
         <div class="field-row" style="align-items:flex-end;">
           <div class="field" style="flex:1;">
-            <label>Bar ${i + 1}${i === 0 ? ' (start)' : (i === path.length - 1 ? ' (end)' : '')}</label>
+            <label>Bar ${i + 1}${i === 0 ? ' (start)' : (i === path.length - 1 ? (tie.closed ? ' (closes to start)' : ' (end)') : '')}</label>
             <select data-tie-id="${tie.id}" data-path-index="${i}">${anchorOptionsHtml(resolvedBars, anchor, null, usedElsewhere(i))}</select>
           </div>
-          <button class="ci-action-btn danger" data-tie-id="${tie.id}" data-remove-path-index="${i}" title="Remove this bar from the path" style="margin-bottom:10px;" ${path.length <= 2 ? 'disabled' : ''}>✕</button>
+          <button class="ci-action-btn danger" data-tie-id="${tie.id}" data-remove-path-index="${i}" title="Remove this bar from the path" style="margin-bottom:10px;" ${path.length <= (tie.closed ? 3 : 2) ? 'disabled' : ''}>✕</button>
         </div>`).join('');
       const canExtendPath = resolvedBars.length > path.length;
-      const hookA = (tie.hooks || []).find((h) => h.end === 'A') || global.App.ColumnModel.defaultHook('A', 135, 'left', 'top');
-      const hookB = (tie.hooks || []).find((h) => h.end === 'B') || global.App.ColumnModel.defaultHook('B', 90, 'right', 'bottom');
-      const sideOpts = [{ value: 'left', text: 'Left of path direction' }, { value: 'right', text: 'Right of path direction' }];
+      const closedDisabled = path.length < 3;
+      const startBarResolved = path.length ? resolvedBars.find((b) => sameAnchor(b, path[0])) : null;
+      const closeHint = tie.closed
+        ? `<div class="field-hint">Loops back onto Bar 1${startBarResolved ? ` (${barLabel(startBarResolved)})` : ''} — one hook only, like a small closed hoop.</div>`
+        : '';
+
+      let hooksHtml;
+      if (tie.closed) {
+        const hook = (tie.hooks && tie.hooks[0]) || global.App.ColumnModel.defaultHook('A', 135, 'outward', 'all');
+        hooksHtml = hookFieldRow(hook, tie.id, [{ value: 'outward', text: 'Outward (away from loop center)' }, { value: 'inward', text: 'Inward (toward loop center)' }]);
+      } else {
+        const hookA = (tie.hooks || []).find((h) => h.end === 'A') || global.App.ColumnModel.defaultHook('A', 135, 'left', 'all');
+        const hookB = (tie.hooks || []).find((h) => h.end === 'B') || global.App.ColumnModel.defaultHook('B', 90, 'right', 'all');
+        const sideOpts = [{ value: 'left', text: 'Left of path direction' }, { value: 'right', text: 'Right of path direction' }];
+        hooksHtml = hookFieldRow(hookA, tie.id, sideOpts) + hookFieldRow(hookB, tie.id, sideOpts);
+      }
+
       bodyHtml = `
         <div class="field-hint" style="margin-top:2px; margin-bottom:4px;">Path — bars this tie runs through, in order:</div>
         ${pathRows}
-        <button class="btn btn-block" data-tie-id="${tie.id}" data-add-path-anchor style="margin-bottom:8px;" ${canExtendPath ? '' : 'disabled'}>+ Add Bar to Path</button>
+        <div class="field-row" style="margin-bottom:6px;">
+          <button class="btn btn-block" data-tie-id="${tie.id}" data-add-path-anchor ${canExtendPath ? '' : 'disabled'}>+ Add Bar to Path</button>
+          <button class="btn btn-block" data-tie-id="${tie.id}" data-pick-on-diagram title="Pick the next bar(s) by clicking them on the drawing">📍 Pick on Diagram</button>
+        </div>
+        <label class="pt-check" style="display:block; margin-bottom:6px;">
+          <input type="checkbox" data-tie-field="closed" data-tie-id="${tie.id}" ${tie.closed ? 'checked' : ''} ${closedDisabled ? 'disabled' : ''} />
+          Close tie (loop back onto its starting bar)${closedDisabled ? ' — needs 3+ bars in the path' : ''}
+        </label>
+        ${closeHint}
         ${stale ? `<div class="notice" style="border-color:var(--warning);">${infoIcon()}<span>This tie's path references a bar that no longer exists — re-pick above.</span></div>` : ''}
-        ${hookFieldRow(hookA, tie.id, sideOpts)}
-        ${hookFieldRow(hookB, tie.id, sideOpts)}`;
+        ${hooksHtml}`;
     }
 
     return `
@@ -301,6 +357,7 @@
           <div class="field"><label>Spacing (Middle)</label><input type="number" min="25" step="5" value="${tie.spacingMiddle}" data-tie-field="spacingMiddle" data-tie-id="${tie.id}" /></div>
         </div>
         <div class="field"><label>End Zone Length</label><input type="number" min="100" step="10" value="${tie.endZoneLength}" data-tie-field="endZoneLength" data-tie-id="${tie.id}" /></div>
+        ${colorFieldRow(tie)}
         ${bodyHtml}
       </div>`;
   }
@@ -394,7 +451,7 @@
     const ColumnModel = global.App.ColumnModel;
 
     // Simple per-tie scalar fields: role, shape, diameter, spacingEnd,
-    // spacingMiddle, endZoneLength.
+    // spacingMiddle, endZoneLength, closed, colorPreset, colorCustom.
     root().querySelectorAll('[data-tie-field]').forEach((input) => {
       input.addEventListener('change', () => {
         const tie = col.ties.find((t) => t.id === input.dataset.tieId);
@@ -410,11 +467,30 @@
           newTie.spacingEnd = tie.spacingEnd;
           newTie.spacingMiddle = tie.spacingMiddle;
           newTie.endZoneLength = tie.endZoneLength;
+          newTie.color = tie.color;
           Object.assign(tie, newTie);
         } else if (field === 'shape') {
           tie.shape = input.value;
         } else if (field === 'diameter') {
           tie.diameter = Number(input.value);
+        } else if (field === 'closed') {
+          // Only a 3+ bar path can meaningfully close onto its own start
+          // (the checkbox is disabled below that too, this is the data-
+          // side guard for the same rule). Closing collapses the tie
+          // down to a single hook (hooks[0]) like a main hoop — opening
+          // it back up restores a second, independent end-B hook instead
+          // of silently reusing hooks[0] for both ends.
+          if (input.checked && (tie.path || []).length < 3) { input.checked = false; return; }
+          tie.closed = input.checked;
+          if (tie.closed) {
+            tie.hooks = [tie.hooks && tie.hooks[0] ? tie.hooks[0] : ColumnModel.defaultHook('A', 135, 'outward', 'all')];
+          } else if (tie.hooks.length < 2) {
+            tie.hooks = [tie.hooks[0] || ColumnModel.defaultHook('A', 135, 'left', 'all'), ColumnModel.defaultHook('B', 90, 'right', 'all')];
+          }
+        } else if (field === 'colorPreset') {
+          if (input.value !== 'custom') tie.color = input.value || null;
+        } else if (field === 'colorCustom') {
+          tie.color = input.value;
         } else {
           let v = Number(input.value);
           const floor = field === 'endZoneLength' ? 100 : 25;
@@ -427,22 +503,36 @@
       });
     });
 
-    // Per-hook fields: angle, side, explicit length override, and the
-    // 3D-only zOrientation (which face of the column that end points
-    // toward).
+    // Per-hook fields: angle (quick-pick + custom), side, explicit length
+    // override, and the 3D-only zOrientation (which of this tie's levels
+    // along the height actually draw this hook's glyph).
     root().querySelectorAll('[data-hook-field]').forEach((input) => {
       input.addEventListener('change', () => {
         const tie = col.ties.find((t) => t.id === input.dataset.tieId);
         if (!tie) return;
         tie.hooks = tie.hooks || [];
         let hook = tie.hooks.find((h) => h.end === input.dataset.hookEnd);
-        if (!hook) { hook = ColumnModel.defaultHook(input.dataset.hookEnd, 90, 'outward', 'top'); tie.hooks.push(hook); }
+        if (!hook) { hook = ColumnModel.defaultHook(input.dataset.hookEnd, 90, 'outward', 'all'); tie.hooks.push(hook); }
         const field = input.dataset.hookField;
-        if (field === 'angle') hook.angle = Number(input.value);
-        else if (field === 'side') hook.side = input.value;
-        else if (field === 'zOrientation') hook.zOrientation = input.value;
-        else if (field === 'length') hook.length = input.value === '' ? null : Math.max(0, Number(input.value));
+        let needsRerender = false;
+        if (field === 'angle') {
+          if (input.value !== 'custom') { hook.angle = Number(input.value); needsRerender = true; }
+          // 'custom' selected: leave hook.angle as-is until the adjoining
+          // number field is actually typed into — re-render anyway so
+          // the custom number input becomes editable/visible immediately.
+          else needsRerender = true;
+        } else if (field === 'customAngle') {
+          const v = Math.max(0, Math.min(180, Number(input.value)));
+          if (!Number.isNaN(v) && input.value !== '') { hook.angle = v; needsRerender = true; }
+        } else if (field === 'side') {
+          hook.side = input.value;
+        } else if (field === 'zOrientation') {
+          hook.zOrientation = input.value;
+        } else if (field === 'length') {
+          hook.length = input.value === '' ? null : Math.max(0, Number(input.value));
+        }
         state.updateColumn(col.id, { ties: col.ties });
+        if (needsRerender) render();
       });
     });
 
@@ -479,7 +569,12 @@
     root().querySelectorAll('[data-remove-path-index]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const tie = col.ties.find((t) => t.id === btn.dataset.tieId);
-        if (!tie || tie.path.length <= 2) return; // a cross-tie needs at least 2 anchors
+        if (!tie) return;
+        const floor = tie.closed ? 3 : 2; // a closed loop needs 3+ bars to mean anything
+        if (tie.path.length <= floor) {
+          if (tie.closed) global.App.Toast.show('A closed tie needs at least 3 bars — uncheck "Close tie" first.', { danger: true });
+          return;
+        }
         tie.path.splice(Number(btn.dataset.removePathIndex), 1);
         state.updateColumn(col.id, { ties: col.ties });
         render();
@@ -497,6 +592,18 @@
         state.updateColumn(col.id, { ties: col.ties });
         render();
         global.App.Toast.show('Bar added to tie path — adjust it above if needed.');
+      });
+    });
+
+    // "📍 Pick on Diagram" — hands off to canvas.js's pick mode, targeted
+    // at appending directly onto THIS tie's real path (rather than the
+    // dropdown-based add above). Each bar clicked on the drawing commits
+    // immediately; Enter or Esc on the canvas ends the pick.
+    root().querySelectorAll('[data-pick-on-diagram]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (global.App.Canvas && global.App.Canvas.startCrossTiePathPick) {
+          global.App.Canvas.startCrossTiePathPick(col.id, btn.dataset.tieId);
+        }
       });
     });
 

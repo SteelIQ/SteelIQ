@@ -247,8 +247,8 @@
     const cover = col.geometry.clearCover || 40;
     if (global.App.ColumnModel && global.App.ColumnModel.normalizeTies) global.App.ColumnModel.normalizeTies(col);
     const ties = Array.isArray(col.ties) ? col.ties : [];
-    const mainConfig = ties.find((c) => (c.legs || []).some((l) => l.role === 'main'));
-    const tieDia = (mainConfig && mainConfig.diameter) || 8;
+    const mainTie = ties.find((t) => t.role === 'main');
+    const tieDia = (mainTie && mainTie.diameter) || 8;
 
     const bbox = boundsOf(outline.vertices);
     const svgW = (bbox.w * MM_TO_PX) + 240;
@@ -257,7 +257,7 @@
 
     const idPrefix = `xs-${col.id}`;
     const diametersPresent = bars.map((b) => b.diameter);
-    if (tieDia) diametersPresent.push(tieDia);
+    ties.forEach((t) => { if (t.diameter) diametersPresent.push(t.diameter); });
     const { hatchId, gradientIds } = buildDefs(svgRoot, idPrefix, diametersPresent);
 
     const group = svg('g', { transform: 'translate(40,40)' });
@@ -272,13 +272,13 @@
       group.appendChild(poly(Geometry.offsetPolygon(outline.vertices, Geometry.safeDepth(outline, cover)), { fill: 'none', stroke: 'var(--annotate)', 'stroke-width': 1, 'stroke-dasharray': '4 3' }));
     }
 
-    // --- Tie legs: every main perimeter hoop + every cross-tie ---------
-    // Each config can have its own diameter, so the "tie line" thickness/
-    // depth is per-leg, not a single fixed value like before. A cross-tie
-    // whose anchor bar no longer resolves (stale reference — calc.js
-    // already surfaces this as a check) is skipped here too, silently in
-    // THIS view since the check list is where it belongs, not a drawing
-    // error.
+    // --- Ties: every main perimeter hoop + every cross-tie -------------
+    // Each tie has its own diameter now (no shared "configuration" — see
+    // column.js's tie schema notes), so the "tie line" thickness/depth is
+    // genuinely per-tie. A cross-tie whose anchor bar no longer resolves
+    // (stale reference — calc.js already surfaces this as a check) is
+    // skipped here too, silently in THIS view since the check list is
+    // where it belongs, not a drawing error.
     //
     // All hook/ring/path geometry comes from Geometry.resolveTieGeometry()
     // — this view only converts those real-mm points to px and draws
@@ -286,36 +286,32 @@
     // bends around a finite radius rather than mitring like a machined
     // frame — a rendering treatment of the ring path, not part of the
     // ring's own data), everything else below is pure mm-to-px scaling.
-    ties.forEach((config) => {
-      const legDia = config.diameter || 8;
-      const geo = Geometry.resolveTieGeometry(col, config, bars);
-      (config.legs || []).forEach((leg) => {
-        if (leg.role === 'main') {
-          if (!geo.main) return; // this config has no main leg configured
-          const tieStroke = { fill: 'none', stroke: 'var(--text-muted)', 'stroke-width': 1.6 };
-          const hookStroke = { stroke: 'var(--text-muted)', 'stroke-width': 1.6 };
-          const bendRadiusPx = Math.max(3, legDia * 2 * MM_TO_PX); // ~2x tie dia, standard minimum bend — a drawing-only corner treatment, see comment above
-          if (geo.main.isCircle) {
-            const { cx, cy, r } = geo.main.circle;
-            circleAt(group, cx, cy, r, tieStroke);
-          } else {
-            const ringVerticesPx = geo.main.ringVertices.map((v) => ({ x: v.x * MM_TO_PX, y: v.y * MM_TO_PX }));
-            group.appendChild(svg('path', Object.assign({ d: roundedPolyPathPx(ringVerticesPx, bendRadiusPx) }, tieStroke)));
-          }
-          drawHookPath(group, geo.main.hook, hookStroke);
-        } else if (leg.role === 'cross') {
-          const legGeo = geo.crossLegs.find((l) => l.legId === leg.id);
-          if (!legGeo || !legGeo.resolved) return; // stale — skip drawing, calc.js's check list already flags it
-          const crossStroke = { stroke: 'var(--warning)', 'stroke-width': 1.5 };
-          group.appendChild(svg('line', {
-            x1: legGeo.pointA.x * MM_TO_PX, y1: legGeo.pointA.y * MM_TO_PX,
-            x2: legGeo.pointB.x * MM_TO_PX, y2: legGeo.pointB.y * MM_TO_PX,
-            stroke: 'var(--warning)', 'stroke-width': 1.5, 'stroke-dasharray': '3 2',
-          }));
-          drawHookPath(group, legGeo.hookA, crossStroke);
-          drawHookPath(group, legGeo.hookB, crossStroke);
+    ties.forEach((tie) => {
+      const legDia = tie.diameter || 8;
+      const geo = Geometry.resolveTieGeometry(col, tie, bars);
+      if (tie.role === 'main') {
+        const tieStroke = { fill: 'none', stroke: 'var(--text-muted)', 'stroke-width': 1.6 };
+        const hookStroke = { stroke: 'var(--text-muted)', 'stroke-width': 1.6 };
+        const bendRadiusPx = Math.max(3, legDia * 2 * MM_TO_PX); // ~2x tie dia, standard minimum bend — a drawing-only corner treatment, see comment above
+        if (geo.main.isCircle) {
+          const { cx, cy, r } = geo.main.circle;
+          circleAt(group, cx, cy, r, tieStroke);
+        } else {
+          const ringVerticesPx = geo.main.ringVertices.map((v) => ({ x: v.x * MM_TO_PX, y: v.y * MM_TO_PX }));
+          group.appendChild(svg('path', Object.assign({ d: roundedPolyPathPx(ringVerticesPx, bendRadiusPx) }, tieStroke)));
         }
-      });
+        drawHookPath(group, geo.main.hook, hookStroke);
+      } else if (tie.role === 'cross') {
+        if (!geo.resolved) return; // stale — skip drawing, calc.js's check list already flags it
+        const crossStroke = { stroke: 'var(--warning)', 'stroke-width': 1.5 };
+        group.appendChild(svg('line', {
+          x1: geo.pointA.x * MM_TO_PX, y1: geo.pointA.y * MM_TO_PX,
+          x2: geo.pointB.x * MM_TO_PX, y2: geo.pointB.y * MM_TO_PX,
+          stroke: 'var(--warning)', 'stroke-width': 1.5, 'stroke-dasharray': '3 2',
+        }));
+        drawHookPath(group, geo.hookA, crossStroke);
+        drawHookPath(group, geo.hookB, crossStroke);
+      }
     });
 
     // --- Overall dimensions --------------------------------------------

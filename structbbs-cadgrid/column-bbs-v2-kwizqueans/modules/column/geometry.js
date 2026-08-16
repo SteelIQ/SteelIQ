@@ -375,8 +375,8 @@
     const ColumnModel = global.App.ColumnModel;
     if (ColumnModel && ColumnModel.normalizeTies) ColumnModel.normalizeTies(column);
     const ties = Array.isArray(column.ties) ? column.ties : [];
-    const mainConfig = ties.find((c) => (c.legs || []).some((l) => l.role === 'main'));
-    return (mainConfig && mainConfig.diameter) || 8;
+    const mainTie = ties.find((t) => t.role === 'main');
+    return (mainTie && mainTie.diameter) || 8;
   }
 
   /** Inward offset for one bar group: cover + tie diameter + this group's
@@ -582,8 +582,11 @@
   }
 
   /**
-   * THE authoritative real-mm geometry for one tie configuration: the main
-   * hoop's ring + hook, and every cross-tie leg's path + both hook ends.
+   * THE authoritative real-mm geometry for ONE flat tie (column.ties[i]).
+   * Returns the main hoop's ring+hook if `tie.role === 'main'`, or the
+   * cross-tie's path+both hooks if `tie.role === 'cross'` — never both;
+   * under the flat tie model each tie IS one physical object, not a
+   * bundle of legs sharing settings (see column.js's tie schema notes).
    * Hook lengths come from DevLap.hookLength() — the same number BBS uses
    * — so a drawn hook and its BBS row can never silently disagree; only
    * the hook's PLACEMENT (which edge, which direction) is still a real-
@@ -594,11 +597,11 @@
    *
    * `resolvedBars` is optional — pass it if the caller already has it
    * (avoids a redundant resolveBars() pass); computed internally if not.
-   * Returns null main/per-leg entries gracefully (no main leg configured;
-   * a cross-tie's anchor no longer resolves) rather than throwing, so
-   * callers can skip cleanly the same way the old inline code did.
+   * A cross-tie whose anchor no longer resolves returns resolved:false
+   * gracefully rather than throwing, so callers can skip cleanly the same
+   * way the old inline code did.
    */
-  function resolveTieGeometry(column, config, resolvedBars) {
+  function resolveTieGeometry(column, tie, resolvedBars) {
     const DevLap = global.App.DevLap;
     const hookLen = (diaMm, angleDeg) => (DevLap
       ? DevLap.hookLength(diaMm, angleDeg)
@@ -606,19 +609,17 @@
 
     const outline = buildOutline(column);
     const cover = column.geometry.clearCover || 40;
-    const legDia = config.diameter || 8;
-    const hookAngle = config.hook || 135;
-    const bars = resolvedBars || resolveBars(column).bars;
+    const legDia = tie.diameter || 8;
+    const hookAngle = tie.hook || 135;
 
-    const mainLeg = (config.legs || []).find((l) => l.role === 'main');
-    let main = null;
-    if (mainLeg) {
+    if (tie.role === 'main') {
+      let main;
       if (outline.isCircle) {
         const { cx, cy, r } = outline.circle;
         const ringR = Math.max(0, r - cover - legDia / 2);
         const hookBase = { x: cx, y: cy - ringR }; // top of ring
         const hook = hookGeometry(hookBase, vecNorm({ x: 1.6, y: -0.6 }), null, hookAngle, hookLen(legDia, hookAngle), 0);
-        main = { isCircle: true, shape: mainLeg.shape, circle: { cx, cy, r: ringR }, hook };
+        main = { isCircle: true, shape: tie.shape, circle: { cx, cy, r: ringR }, hook };
       } else {
         const ringVertices = offsetPolygon(outline.vertices, safeDepth(outline, cover + legDia / 2));
         const centroid = polygonCentroid(ringVertices);
@@ -628,28 +629,27 @@
         const edgeDir = vecNorm(vecSub(b, a));
         const hook = hookGeometry(mid, edgeDir, centroid, hookAngle, hookLen(legDia, hookAngle), 0.7);
         hook.edgeIndex = edgeIndex;
-        main = { isCircle: false, shape: mainLeg.shape, ringVertices, perimeter: perimeter(ringVertices), hook };
+        main = { isCircle: false, shape: tie.shape, ringVertices, perimeter: perimeter(ringVertices), hook };
       }
+      return { tieId: tie.id, role: 'main', diameter: legDia, hookAngle, main };
     }
 
-    const crossLegs = (config.legs || []).filter((l) => l.role === 'cross').map((leg) => {
-      const barA = resolveTieAnchor(bars, leg.anchorA);
-      const barB = resolveTieAnchor(bars, leg.anchorB);
-      if (!barA || !barB) {
-        return { legId: leg.id, anchorA: leg.anchorA, anchorB: leg.anchorB, resolved: false, pointA: null, pointB: null, hookA: null, hookB: null };
-      }
-      const pointA = { x: barA.x, y: barA.y }, pointB = { x: barB.x, y: barB.y };
-      const dir = vecNorm(vecSub(pointB, pointA));
-      // Alternating 135°/90° between the two ends — standard cross-tie
-      // drafting practice (see file header: real "which end gets which
-      // angle" awaits a stored per-end hookA/hookB field, Phase 12+).
-      const angleA = hookAngle, angleB = hookAngle === 135 ? 90 : 135;
-      const hookA = hookGeometry(pointA, dir, null, angleA, hookLen(legDia, angleA), 0);
-      const hookB = hookGeometry(pointB, vecScale(dir, -1), null, angleB, hookLen(legDia, angleB), 0);
-      return { legId: leg.id, anchorA: leg.anchorA, anchorB: leg.anchorB, resolved: true, pointA, pointB, hookA, hookB };
-    });
-
-    return { configId: config.id, diameter: legDia, hookAngle, main, crossLegs };
+    // role === 'cross'
+    const bars = resolvedBars || resolveBars(column).bars;
+    const barA = resolveTieAnchor(bars, tie.anchorA);
+    const barB = resolveTieAnchor(bars, tie.anchorB);
+    if (!barA || !barB) {
+      return { tieId: tie.id, role: 'cross', diameter: legDia, hookAngle, resolved: false, pointA: null, pointB: null, hookA: null, hookB: null };
+    }
+    const pointA = { x: barA.x, y: barA.y }, pointB = { x: barB.x, y: barB.y };
+    const dir = vecNorm(vecSub(pointB, pointA));
+    // Alternating 135°/90° between the two ends — standard cross-tie
+    // drafting practice (see file header: real "which end gets which
+    // angle" awaits a stored per-end hookA/hookB field, Phase 12+).
+    const angleA = hookAngle, angleB = hookAngle === 135 ? 90 : 135;
+    const hookA = hookGeometry(pointA, dir, null, angleA, hookLen(legDia, angleA), 0);
+    const hookB = hookGeometry(pointB, vecScale(dir, -1), null, angleB, hookLen(legDia, angleB), 0);
+    return { tieId: tie.id, role: 'cross', diameter: legDia, hookAngle, resolved: true, pointA, pointB, hookA, hookB };
   }
 
   global.App = global.App || {};

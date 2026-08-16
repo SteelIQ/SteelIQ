@@ -131,6 +131,79 @@
     };
   }
 
+  /** The column's own least lateral dimension, mm — for a circle, its
+   *  diameter (a circle has no "least" direction, but every IS 456/13920
+   *  clause that reads "least lateral dimension" is written for
+   *  rectangular sections; using the diameter is the standard reading for
+   *  a circular column). Shared by every tie-spacing/diameter rule below
+   *  so they all agree on the same section size. */
+  function leastLateralDimensionMm(column) {
+    const outline = Geometry.buildOutline(column);
+    if (outline.isCircle) return outline.circle.r * 2;
+    const xs = outline.vertices.map((v) => v.x), ys = outline.vertices.map((v) => v.y);
+    return Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  }
+
+  /** IS 456 Cl. 26.5.3.2(c): minimum tie diameter — not less than 1/4 of
+   *  the largest longitudinal bar, and in no case less than 6mm. On a
+   *  seismic (IS 13920) column, this tightens further once the largest
+   *  bar exceeds 32mm: minimum tie diameter becomes 10mm outright (not
+   *  just dia/4), a stricter seismic-specific floor the general IS 456
+   *  formula alone doesn't capture. Either way this is an IS-family rule;
+   *  a non-IS code gets the number back with applicable:false so a caller
+   *  can show it as a reference rather than a violation. */
+  function minTieDiameterMm(column) {
+    const largestBar = column.bars.length ? Math.max(...column.bars.map((g) => g.diameter)) : 0;
+    const isSeismic = DevLap.isIndianCode(column.designCode) && column.designCode.includes('13920');
+    const generalMin = Math.max(largestBar / 4, 6);
+    const seismicLargeBar = isSeismic && largestBar > 32;
+    return {
+      value: seismicLargeBar ? Math.max(generalMin, 10) : generalMin,
+      source: seismicLargeBar
+        ? 'IS 13920 — ≥10mm once the largest longitudinal bar exceeds 32mm (stricter than IS 456\'s bar÷4 formula at this size)'
+        : 'IS 456 Cl. 26.5.3.2(c) — ≥ largest longitudinal bar dia ÷ 4, and ≥ 6mm',
+      applicable: DevLap.isIndianCode(column.designCode),
+    };
+  }
+
+  /** IS 456 Cl. 26.5.3.2(c): maximum tie pitch — the least of the
+   *  section's own least lateral dimension, 16× the smallest
+   *  longitudinal bar, and 300mm. Applies everywhere on an IS-family
+   *  column, seismic or not — IS 13920's extra confining-zone/ordinary-
+   *  zone limits below are additional restrictions on TOP of this one,
+   *  not a replacement for it. */
+  function maxTiePitchMm(column) {
+    const smallestBar = column.bars.length ? Math.min(...column.bars.map((g) => g.diameter)) : 0;
+    return {
+      value: Math.min(leastLateralDimensionMm(column), 16 * smallestBar, 300),
+      source: 'IS 456 Cl. 26.5.3.2(c) — least of: least lateral dimension, 16× smallest bar dia, 300mm',
+      applicable: DevLap.isIndianCode(column.designCode),
+    };
+  }
+
+  /** IS 13920 Cl. 7.4.6: within the special-confinement zone (the same
+   *  zone DevLap.noLapZoneLength() already flags for lap restriction),
+   *  hoop spacing must not exceed 1/4 of the minimum member dimension,
+   *  nor 100mm. (A 75mm practical lower bound also exists in the code,
+   *  but that's a constructability floor, not a safety ceiling — not
+   *  flagged as a violation here, the same way this app doesn't flag
+   *  "spacing too tight" anywhere else either.) */
+  function maxConfiningSpacingMm(column) {
+    return {
+      value: Math.min(leastLateralDimensionMm(column) / 4, 100),
+      source: 'IS 13920 Cl. 7.4.6 — special confining reinforcement spacing ≤ 1/4 of min member dimension, ≤ 100mm',
+    };
+  }
+
+  /** IS 13920: hoop spacing OUTSIDE the special-confinement zone — at
+   *  most half the column's least lateral dimension. */
+  function maxOrdinaryHoopSpacingMm(column) {
+    return {
+      value: leastLateralDimensionMm(column) / 2,
+      source: 'IS 13920 — hoop spacing outside the confining zone ≤ half the least lateral dimension',
+    };
+  }
+
   /**
    * Tie ZONES along the column's clear height, mm elevation from the
    * base (0) to the top (column.geometry.height). Derived entirely from
@@ -144,21 +217,21 @@
    * between them, omitted if the two end zones already meet or overlap
    * (a short column with no distinct middle).
    */
-  function tieZones(column, config) {
+  function tieZones(column, tie) {
     const H = Math.max(0, column.geometry.height || 0);
-    const spacingEnd = Math.max(25, config.spacingEnd || 100);
-    const spacingMiddle = Math.max(25, config.spacingMiddle || 150);
+    const spacingEnd = Math.max(25, tie.spacingEnd || 100);
+    const spacingMiddle = Math.max(25, tie.spacingMiddle || 150);
     // Clamped so two end zones can never overlap past mid-height — same
     // clamp the old inline count formula already applied.
-    const endZone = Math.min(config.endZoneLength || 750, H / 2);
+    const endZone = Math.min(tie.endZoneLength || 750, H / 2);
     const zones = [
-      { id: 'BOTTOM-CONFINEMENT', start: 0, end: endZone, spacing: spacingEnd, role: 'CONFINEMENT', tieConfigurationId: config.id },
+      { id: 'BOTTOM-CONFINEMENT', start: 0, end: endZone, spacing: spacingEnd, role: 'CONFINEMENT', tieConfigurationId: tie.id },
     ];
     const middleStart = endZone, middleEnd = Math.max(endZone, H - endZone);
     if (middleEnd > middleStart) {
-      zones.push({ id: 'MIDDLE', start: middleStart, end: middleEnd, spacing: spacingMiddle, role: 'NORMAL', tieConfigurationId: config.id });
+      zones.push({ id: 'MIDDLE', start: middleStart, end: middleEnd, spacing: spacingMiddle, role: 'NORMAL', tieConfigurationId: tie.id });
     }
-    zones.push({ id: 'TOP-CONFINEMENT', start: middleEnd, end: H, spacing: spacingEnd, role: 'CONFINEMENT', tieConfigurationId: config.id });
+    zones.push({ id: 'TOP-CONFINEMENT', start: middleEnd, end: H, spacing: spacingEnd, role: 'CONFINEMENT', tieConfigurationId: tie.id });
     return zones;
   }
 
@@ -175,20 +248,20 @@
    * `tieCount` now just reads tieInstances(...).length, so the BBS "Nos"
    * column and this function can never silently disagree.
    */
-  function tieInstances(column, config) {
+  function tieInstances(column, tie) {
     const H = Math.max(0, column.geometry.height || 0);
-    const zones = tieZones(column, config);
+    const zones = tieZones(column, tie);
     const instances = [];
     const EPS = 1e-6;
     let elevation = 0, guard = 0;
     while (elevation < H - EPS && guard < 20000) {
       const zone = zones.find((z) => elevation >= z.start - EPS && elevation < z.end - EPS) || zones[zones.length - 1];
-      instances.push({ elevation: Math.round(elevation), zoneId: zone.id, tieConfigurationId: config.id });
+      instances.push({ elevation: Math.round(elevation), zoneId: zone.id, tieConfigurationId: tie.id });
       elevation += Math.max(1, zone.spacing);
       guard += 1;
     }
     const topZoneId = zones[zones.length - 1].id;
-    instances.push({ elevation: Math.round(H), zoneId: topZoneId, tieConfigurationId: config.id });
+    instances.push({ elevation: Math.round(H), zoneId: topZoneId, tieConfigurationId: tie.id });
     return instances;
   }
 
@@ -218,65 +291,61 @@
     const rows = [];
     const warnings = [];
     let totalKg = 0;
-    let grandTieCount = 0; // for the compatibility summary block below
 
-    column.ties.forEach((config, configIdx) => {
-      const tieDia = config.diameter || 8;
-      const hookAngle = seismic135 ? 135 : (config.hook || 90);
+    column.ties.forEach((tie, tieIndex) => {
+      const tieDia = tie.diameter || 8;
+      const hookAngle = seismic135 ? 135 : (tie.hook || 90);
       const hookLen = DevLap.hookLength(tieDia, hookAngle);
       const unitWt = unitWeightKgPerM(tieDia);
 
-      // Real elevation-based count (see tieInstances() above) — was a
-      // standalone ceil()-based formula here; now the single authoritative
-      // "how many ties" answer, shared with any future zone/elevation view.
-      const tieCount = Math.max(1, tieInstances(column, config).length);
-      grandTieCount += tieCount;
+      // Real elevation-based count (see tieInstances() above) — every tie
+      // now carries its own spacing/zone fields directly (no more shared
+      // "configuration"), so each tie's count reflects ITS OWN pattern.
+      const tieCount = Math.max(1, tieInstances(column, tie).length);
 
-      (config.legs || []).forEach((leg) => {
-        if (leg.role === 'main') {
-          const depth = Geometry.safeDepth(outline, cover + tieDia / 2);
-          let ringLengthMm, cuttingLengthMm;
-          if (outline.isCircle) {
-            ringLengthMm = 2 * Math.PI * Math.max(0, outline.circle.r - depth);
-            cuttingLengthMm = ringLengthMm + 2 * hookLen;
-          } else {
-            ringLengthMm = Geometry.perimeter(Geometry.offsetPolygon(outline.vertices, depth));
-            const corners = outline.vertices.length;
-            cuttingLengthMm = ringLengthMm - corners * DevLap.bendDeduction(tieDia, 90) + 2 * hookLen;
-          }
-          const weightPerTieKg = unitWt * (cuttingLengthMm / 1000);
-          const totalLegKg = weightPerTieKg * tieCount;
-          totalKg += totalLegKg;
-          rows.push({
-            configIndex: configIdx, legId: leg.id, kind: 'main', diameter: tieDia, hookAngle,
-            tieCount, ringLengthMm: Math.round(ringLengthMm), cuttingLengthMm: Math.round(cuttingLengthMm),
-            unitWeightKgPerM: unitWt, weightPerTieKg, totalKg: totalLegKg,
-            note: `Main perimeter hoop — cutting length = ring perimeter − bend deduction at each corner + two ${hookAngle}° hooks.`,
-          });
-        } else if (leg.role === 'cross') {
-          const a = Geometry.resolveTieAnchor(bars, leg.anchorA);
-          const b = Geometry.resolveTieAnchor(bars, leg.anchorB);
-          if (!a || !b) {
-            warnings.push(`Cross-tie leg (config ${configIdx + 1}) references a bar that no longer exists — skipped. Re-pick its two anchor bars.`);
-            return;
-          }
-          const spanMm = Geometry.dist(a, b);
-          const cuttingLengthMm = spanMm + 2 * hookLen; // straight leg + two hooks, see header
-          const weightPerTieKg = unitWt * (cuttingLengthMm / 1000);
-          const totalLegKg = weightPerTieKg * tieCount;
-          totalKg += totalLegKg;
-          rows.push({
-            configIndex: configIdx, legId: leg.id, kind: 'cross', diameter: tieDia, hookAngle,
-            tieCount, ringLengthMm: null, cuttingLengthMm: Math.round(cuttingLengthMm),
-            unitWeightKgPerM: unitWt, weightPerTieKg, totalKg: totalLegKg,
-            note: `Cross-tie — straight leg between two restrained bars (${Math.round(spanMm)}mm span) + two ${hookAngle}° hooks. No Z-offset modeled.`,
-          });
+      if (tie.role === 'main') {
+        const depth = Geometry.safeDepth(outline, cover + tieDia / 2);
+        let ringLengthMm, cuttingLengthMm;
+        if (outline.isCircle) {
+          ringLengthMm = 2 * Math.PI * Math.max(0, outline.circle.r - depth);
+          cuttingLengthMm = ringLengthMm + 2 * hookLen;
+        } else {
+          ringLengthMm = Geometry.perimeter(Geometry.offsetPolygon(outline.vertices, depth));
+          const corners = outline.vertices.length;
+          cuttingLengthMm = ringLengthMm - corners * DevLap.bendDeduction(tieDia, 90) + 2 * hookLen;
         }
-      });
+        const weightPerTieKg = unitWt * (cuttingLengthMm / 1000);
+        const totalTieKg = weightPerTieKg * tieCount;
+        totalKg += totalTieKg;
+        rows.push({
+          tieIndex, tieId: tie.id, kind: 'main', diameter: tieDia, hookAngle,
+          tieCount, ringLengthMm: Math.round(ringLengthMm), cuttingLengthMm: Math.round(cuttingLengthMm),
+          unitWeightKgPerM: unitWt, weightPerTieKg, totalKg: totalTieKg,
+          note: `Main perimeter hoop — cutting length = ring perimeter − bend deduction at each corner + two ${hookAngle}° hooks.`,
+        });
+      } else if (tie.role === 'cross') {
+        const a = Geometry.resolveTieAnchor(bars, tie.anchorA);
+        const b = Geometry.resolveTieAnchor(bars, tie.anchorB);
+        if (!a || !b) {
+          warnings.push(`Cross-tie (T${tieDia}, #${tieIndex + 1}) references a bar that no longer exists — skipped. Re-pick its two anchor bars.`);
+          return;
+        }
+        const spanMm = Geometry.dist(a, b);
+        const cuttingLengthMm = spanMm + 2 * hookLen; // straight leg + two hooks, see header
+        const weightPerTieKg = unitWt * (cuttingLengthMm / 1000);
+        const totalTieKg = weightPerTieKg * tieCount;
+        totalKg += totalTieKg;
+        rows.push({
+          tieIndex, tieId: tie.id, kind: 'cross', diameter: tieDia, hookAngle,
+          tieCount, ringLengthMm: null, cuttingLengthMm: Math.round(cuttingLengthMm),
+          unitWeightKgPerM: unitWt, weightPerTieKg, totalKg: totalTieKg,
+          note: `Cross-tie — straight leg between two restrained bars (${Math.round(spanMm)}mm span) + two ${hookAngle}° hooks. No Z-offset modeled.`,
+        });
+      }
     });
 
     // Compatibility summary for any caller still reading the old
-    // single-tie shape — the FIRST main leg's numbers, so an old chart
+    // single-tie shape — the FIRST main tie's numbers, so an old chart
     // still shows something sane rather than undefined, while everything
     // that's been updated reads `rows` for the full picture.
     const firstMain = rows.find((r) => r.kind === 'main') || rows[0] || {};
@@ -286,7 +355,7 @@
       ringLengthMm: firstMain.ringLengthMm, cuttingLengthMm: firstMain.cuttingLengthMm,
       weightPerTieKg: firstMain.weightPerTieKg,
       note: rows.length > 1
-        ? `${rows.length} tie leg types (main + cross-ties) across ${column.ties.length} configuration(s) — see the full breakdown table.`
+        ? `${rows.length} individual tie(s) (main hoop + cross-ties) — see the full breakdown table.`
         : `Cutting length = ring perimeter − bend deduction at each corner + two ${firstMain.hookAngle || 90}° hooks.`,
     };
   }
@@ -356,10 +425,35 @@
     if (ties.warnings.length) {
       ties.warnings.forEach((w) => checks.push({ level: 'warning', message: w }));
     }
-    const hasMainLeg = column.ties.some((cfg) => (cfg.legs || []).some((l) => l.role === 'main'));
+    const hasMainLeg = column.ties.some((t) => t.role === 'main');
     if (!hasMainLeg) {
       checks.push({ level: 'danger', message: 'No main perimeter tie defined — every column needs one closed hoop restraining all corner bars, independent of any cross-ties.' });
     }
+
+    // Tie diameter/spacing rules (IS 456 Cl. 26.5.3.2(c), IS 13920 Cl.
+    // 7.4.6) — every tie now carries its own diameter/spacing directly
+    // (no shared "configuration"), so this checks each tie on its own.
+    const isSeismic = DevLap.isIndianCode(column.designCode) && column.designCode.includes('13920');
+    const minDia = minTieDiameterMm(column);
+    const maxPitch = maxTiePitchMm(column);
+    const maxConfining = isSeismic ? maxConfiningSpacingMm(column) : null;
+    const maxOrdinary = isSeismic ? maxOrdinaryHoopSpacingMm(column) : null;
+    const mainTies = column.ties.filter((t) => t.role === 'main');
+    mainTies.forEach((tie, i) => {
+      const label = mainTies.length > 1 ? `Main tie ${i + 1}` : 'Tie';
+      if (minDia.applicable && tie.diameter < minDia.value) {
+        checks.push({ level: 'danger', message: `${label} diameter (${tie.diameter}mm) is below the ${minDia.value.toFixed(1)}mm minimum for this section's largest bar — ${minDia.source}.` });
+      }
+      if (maxPitch.applicable && tie.spacingMiddle > maxPitch.value) {
+        checks.push({ level: 'danger', message: `${label} middle-zone spacing (${tie.spacingMiddle}mm) exceeds the ${Math.round(maxPitch.value)}mm maximum pitch — ${maxPitch.source}.` });
+      }
+      if (maxConfining && tie.spacingEnd > maxConfining.value) {
+        checks.push({ level: 'danger', message: `${label} end-zone spacing (${tie.spacingEnd}mm) exceeds the ${Math.round(maxConfining.value)}mm special-confinement maximum near beam-column joints — ${maxConfining.source}.` });
+      }
+      if (maxOrdinary && tie.spacingMiddle > maxOrdinary.value) {
+        checks.push({ level: 'warning', message: `${label} middle-zone spacing (${tie.spacingMiddle}mm) exceeds the ${Math.round(maxOrdinary.value)}mm IS 13920 limit for hoop spacing outside the confining zone — ${maxOrdinary.source}.` });
+      }
+    });
 
     return checks;
   }
@@ -446,7 +540,7 @@
     const ColumnModel = global.App.ColumnModel;
     ColumnModel.normalizeTies(column);
     const diameters = new Set(column.bars.map((g) => g.diameter));
-    column.ties.forEach((config) => { if (config.diameter) diameters.add(config.diameter); });
+    column.ties.forEach((tie) => { if (tie.diameter) diameters.add(tie.diameter); });
     return Array.from(diameters).sort((a, b) => a - b).map((dia) => ({
       diameter: dia,
       ldTension: DevLap.developmentLength(dia, column.steelGrade, column.concreteGrade, 'tension'),
@@ -506,6 +600,7 @@
   global.App.Calc = {
     CODE_RULES, rulesFor, unitWeightKgPerM, barAreaMm2,
     grossAreaMm2, steelAreaMm2, steelPercent, minClearSpacingMm, spacingChecks,
+    leastLateralDimensionMm, minTieDiameterMm, maxTiePitchMm, maxConfiningSpacingMm, maxOrdinaryHoopSpacingMm,
     longitudinalSteelWeight, tieWeight, tieZones, tieInstances, concreteVolumeM3,
     runSafetyChecks, worstCheckLevel, columnSummary, projectTotals,
     devLapReference, bbsSchedule,
