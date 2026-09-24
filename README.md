@@ -5,7 +5,7 @@ Open `index.html` directly in a browser — no build step, no server.
 The one exception: PDF/Excel export (Phase 8) needs a network
 connection once, to load its export libraries from CDN — see below.
 
-## Status: Phases 1–8 complete (of 9)
+## Status: All 9 phases complete
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -17,10 +17,34 @@ connection once, to load its export libraries from CDN — see below.
 | 6 | Structural calculation engine (steel %, spacing, volumes, weights) | ✅ Done |
 | 7 | Development length / lap / anchorage / full BBS | ✅ Done |
 | 8 | PDF & Excel export | ✅ Done |
-| 9 | Final polish, testing, optimization | ⏳ Next |
+| 9 | Final polish, testing, optimization | ✅ Done |
+
+## Post-launch: real CAD grid + folder restructuring (this update)
+
+Two improvements after all 9 phases:
+
+1. **The Cross-Section workspace's background is now a real CAD grid**
+   (`libs/cadViewport.js` + `libs/cadGrid.js`), replacing the old flat
+   CSS `background-image` pattern — adaptive spacing, a draggable
+   origin, live coordinate readout, and its own SVG/PNG export, synced
+   to `canvas.js`'s existing pan/zoom rather than replacing it. See
+   **CAD Viewport integration** below for exactly how that ownership
+   split works and why the column always sits in the positive
+   (top-right) quadrant relative to the grid's origin.
+2. **The whole codebase moved from one flat `js/` folder into feature
+   folders** — `libs/`, `core/`, `modules/column/`, `panel/`,
+   `workspaces/<tab>/` (with `workspaces/cross-section/views/` for
+   swappable view renderers), and `ui/`. See **Architecture** below for
+   the full tree and the reasoning behind each folder.
+
+No behavior changed for anything already built in Phases 1–9 — this
+was a structural and visual-background pass, verified by rerunning the
+full 44-assertion test suite (updated for the new file paths) after
+every step, with zero failures.
 
 The in-app **Roadmap** button (top toolbar, circle-i icon) shows this same
-list live.
+list live. Run `node tests/run-all.js` for the regression suite (44
+assertions across every phase's math/data layer, zero dependencies).
 
 ## What works right now
 
@@ -42,7 +66,7 @@ list live.
 
 ## Phase 4 additions (this update)
 
-- `js/models/geometry.js` — a pure-math module (mm units, no DOM) that:
+- `modules/column/geometry.js` — a pure-math module (mm units, no DOM) that:
   - builds the true-vertex outline for every shape (circles are also
     approximated as a 48-gon internally so *one* placement algorithm
     handles rectilinear and curved shapes alike; the true circle is
@@ -64,7 +88,7 @@ list live.
   - Verified with a standalone Node harness (rectangle, square with a
     corner-count overflow, circular, L-shape, hexagon) confirming no
     NaNs/crashes across shapes before wiring it into the UI.
-- `js/ui/canvas.js` rewritten to consume that geometry: every bar is a
+- `workspaces/cross-section/canvas.js` rewritten to consume that geometry: every bar is a
   real, color-coded, correctly-scaled circle (not a legend chip);
   bar-mark leader lines + numbered badges point outward from one
   representative bar per group; spacing (mm, center-to-center) is
@@ -112,7 +136,7 @@ list live.
 - **Reset to Auto Layout**: clears every group's override in one click.
 - All of the above math (`groupDepth`, `insetShapeForGroup`,
   `nearestPointOnPolygon`/`nearestPointOnCircle`, `snapToRing`,
-  `placeGroupBars`, `recomputeSpacing`) was added to `js/models/geometry.js`
+  `placeGroupBars`, `recomputeSpacing`) was added to `modules/column/geometry.js`
   rather than `canvas.js`, and verified with a second standalone Node
   test (ring-snapping from far outside the section, circle vs polygon
   insets, mirror/rotate distance-preservation) before being wired into
@@ -120,9 +144,9 @@ list live.
 
 ## Phase 6 additions (this update)
 
-- **`js/models/geometry.js` gained a shared "effective bars" resolver**
+- **`modules/column/geometry.js` gained a shared "effective bars" resolver**
   (`Geometry.groupPositions` / `Geometry.resolveBars`) that both the
-  drawing (`ui/canvas.js`) and the new calc engine call — previously
+  drawing (`workspaces/cross-section/canvas.js`) and the new calc engine call — previously
   this merge-in-manual-overrides logic lived only in `canvas.js`, which
   meant the calc engine could have silently disagreed with what the
   drawing showed after a Phase 5 drag. Now there's exactly one place
@@ -130,7 +154,7 @@ list live.
   call the shared version instead of its own copy (behavior unchanged,
   duplication removed). Also added exact polygon area (shoelace formula)
   and true-circle area for gross cross-sectional area.
-- **`js/models/calc.js`** — the calculation engine, pure functions, no
+- **`modules/column/calc.js`** — the calculation engine, pure functions, no
   DOM:
   - gross area, steel area, steel % (exact geometry, not the 48-gon
     circle approximation used for bar placement),
@@ -161,7 +185,7 @@ list live.
     area, project totals across mixed column types, and — the important
     one — a manually-dragged bar pair producing a spacing violation the
     calc engine actually catches) before wiring it into the UI.
-- **New "Calculations" workspace tab** (`js/ui/calcPanel.js`): per-column
+- **New "Calculations" workspace tab** (`workspaces/calculations/calcPanel.js`): per-column
   stat cards (gross/steel area, steel %, concrete volume, steel weight),
   a color-coded safety-checks list, longitudinal steel and tie weight
   tables, a bar-spacing table with pass/fail badges, and a project
@@ -171,7 +195,7 @@ list live.
 
 ## Phase 7 additions (this update)
 
-- **`js/models/devlap.js`** — development length, lap length, hooks,
+- **`modules/column/devlap.js`** — development length, lap length, hooks,
   bend deduction, and the IS 13920 no-lap zone, as pure functions:
   - `Ld = φ·σs/(4·τbd)` — IS 456 Cl. 26.2.1's bond-stress method
     (σs = 0.87·fy; τbd = base bond stress from IS 456's table, ×1.6 for
@@ -194,7 +218,7 @@ list live.
     compression Ld = tension Ld ÷ 1.25 as the formula requires; lap
     floors, hook/bend tables, and the no-lap zone were all checked
     against independently hand-computed expected values.
-- **`js/models/calc.js` upgraded** (not just extended): Phase 6's
+- **`modules/column/calc.js` upgraded** (not just extended): Phase 6's
   longitudinal steel weight used clear height only and said so as a
   known gap. It now uses `floor-to-floor height + one tension lap
   length` per bar — a real cutting length, not a placeholder — and tie
@@ -203,7 +227,7 @@ list live.
   `devLapReference()` (a per-diameter Ld/lap table) and `bbsSchedule()`
   (the full BBS rows: mark, shape, dia, nos, cutting length, weight).
   Safety checks gained an informational IS 13920 no-lap-zone note.
-- **New "BBS Schedule" workspace tab** (`js/ui/bbsPanel.js`, unlocked —
+- **New "BBS Schedule" workspace tab** (`workspaces/bbs/bbsPanel.js`, unlocked —
   no longer a locked stub): the real Bar Bending Schedule table for the
   selected column, the dev/lap reference table, and the no-lap-zone
   note when the design code is IS 13920.
@@ -223,7 +247,7 @@ list live.
   network at all. If those libraries fail to load, the Report tab shows
   a clear notice instead of a silent failure, and every export button
   checks readiness before doing anything.
-- **`js/ui/canvas.js` refactored** (not just extended): the interactive
+- **`workspaces/cross-section/canvas.js` refactored** (not just extended): the interactive
   `render()` function's drawing logic was extracted into `buildColumnSvg(col,
   {interactive})`, so the exact same drawing code now produces both the
   live editable canvas AND a static image of *any* column — not just
@@ -233,7 +257,7 @@ list live.
   and rasterization helpers were generalized (`serializeSvgElement`,
   `svgElementToPngDataUrl`) so both the Phase 4 HUD export buttons and
   the new PDF pipeline share one implementation instead of two.
-- **`js/models/reportData.js`** — pure data assembly (no jsPDF, no
+- **`modules/column/reportData.js`** — pure data assembly (no jsPDF, no
   DOM): combines a column's properties with `Calc.columnSummary()` and
   `Calc.bbsSchedule()` into one report-ready shape, plus a 5-color theme
   cycle (Blue/Green/Orange/Purple/Gray) assigned by column index. Kept
@@ -242,7 +266,7 @@ list live.
   Node test (theme cycling wraps correctly at 5, per-column and project
   totals match hand-multiplied expectations) before any PDF/Excel code
   was written on top of it.
-- **`js/ui/reportPanel.js`** — the "PDF Report" tab (now unlocked):
+- **`workspaces/report/reportPanel.js`** — the "PDF Report" tab (now unlocked):
   - **PDF**: one themed page per column (colored header band in that
     column's cycle color, its cross-section drawing, a section-properties
     table, the full Bar Bending Schedule, the development/lap reference
@@ -257,25 +281,91 @@ list live.
   real SVG (same technique as the Phase 4 export buttons) rather than
   screenshotting DOM, which stays crisp at any output size.
 
-## What is deliberately not built yet (and why)
+## Phase 9 additions (this update) — polish, testing, optimization
 
-The brief asked for this to be built in complete phases rather than one
-pass. Every core module (Phases 1–8) is now functionally complete — all
-that's left is Phase 9's polish pass, still shown as "planned" in the
-Roadmap modal:
+Rather than cosmetic filler, this pass started with an audit of the
+existing code for real problems, since the app was already functionally
+complete after Phase 8.
 
-- **Visual drag-and-drop bar placement, mirror/rotate/snap/auto-symmetry.**
-  Done in Phase 5.
-- **All engineering calculations, development length, lap length,
-  anchorage, hook length, bend deduction, and exact BBS cutting length.**
-  Done in Phases 6–7.
-- **BBS table, PDF report, Excel export.** Done in Phases 7–8.
-- **Phase 9 (final polish, testing, optimization)** — the nav-rail's
-  locked module icons (Beam/Footing/Slab/Shear Wall) remain locked
-  intentionally: those are future modules beyond this brief's column
-  scope, not gaps in what was asked for here.
+- **Real bug found and fixed**: offsetting a column's outline inward by
+  `cover + tie diameter + bar radius` is how every bar ring, the cover
+  line, and the tie line get their position. If that depth exceeds half
+  the section's *smaller* dimension (a large cover on a small column, or
+  a big bar on a thin section), the inward-offset polygon math **inverts**
+  — winding reverses, and the "ring" ends up mirrored/degenerate instead
+  of failing loudly. This was reproduced directly (a 150mm square column
+  with 60mm cover + 10mm ties + a T25 bar: raw depth 82.5mm against a
+  75mm half-width) before being fixed, not just discovered and patched
+  blind:
+  - `Geometry.maxSafeDepth(outline)` — the largest inward offset that
+    still leaves a real, non-inverted core (half the smallest bounding
+    dimension, minus a 2mm margin).
+  - `Geometry.groupDepth()` and every direct cover/tie-ring offset
+    (in `canvas.js`'s drawing and `calc.js`'s tie weight) now clamp
+    through this, so bar positions, the cover line, and the tie ring
+    can never invert.
+  - `Geometry.groupDepthInfo()` reports *whether* clamping engaged, and
+    `Calc.runSafetyChecks()` surfaces that as an explicit danger-level
+    check ("leaves too little core... reduce cover/tie diameter or
+    increase the section size") — the fix doesn't just silently reshape
+    the geometry, it tells the engineer their input needs attention.
+  - Verified: the exact inversion scenario now produces a small,
+    correctly-centered, non-inverted core; a normal-sized column is
+    completely unaffected by the clamp (confirmed byte-for-byte
+    identical to the unclamped calculation).
+- **Input validation that was missing**: numeric fields rendered an
+  HTML `min` attribute, but nothing stopped someone from typing `0` or
+  a negative value directly — which would then flow straight into
+  area/steel-% calculations (negative side lengths, zero-area
+  sections). `propertiesPanel.js` now clamps every numeric field to its
+  declared minimum before it reaches `state.updateColumn()`, and bar
+  count is floored at 1 on the data side, not just the input's
+  attribute.
+- **In-repo regression suite**: `tests/run-all.js` consolidates the
+  ad-hoc verification scripts used while building every phase into one
+  permanent, dependency-free test file — 44 assertions across the
+  column model, geometry (including the depth-clamp fix above),
+  development/lap formulas, the calculation engine, and report data
+  assembly. Run with `node tests/run-all.js`; no framework, no install.
+- **Accessibility**: 16 icon-only buttons (toolbar actions, nav rail,
+  canvas zoom HUD, modal close) had a `title` tooltip but no
+  `aria-label` — screen readers don't reliably fall back to `title`.
+  Buttons with visible text (New Column, Import, Mirror ↔, etc.) were
+  left alone since their text already provides an accessible name.
+- **Minor optimization**: the column search box now debounces at
+  120ms instead of re-filtering and re-rendering the entire list on
+  every keystroke — imperceptible for a handful of columns, but avoids
+  wasted renders as a project's column schedule grows.
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl/Cmd + Z` | Undo |
+| `Ctrl/Cmd + Shift + Z` or `Ctrl/Cmd + Y` | Redo |
+| `Ctrl/Cmd + D` | Duplicate the selected column |
+| Scroll wheel (on the drawing) | Zoom in/out |
+| Drag (on empty canvas) | Pan the drawing |
+| Drag (on a bar) | Reposition that bar (Phase 5 placement editor) |
+| Double-click a column name (left panel) | Rename inline |
+
+## Beyond this brief's scope, on purpose
+
+All 9 phases of the brief itself are done. The nav rail's locked module
+icons (Beam / Footing / Slab / Shear Wall Reinforcement) are intentionally
+still locked — the brief names these as *future* modules for a "Complete
+BBS Suite" beyond column reinforcement, not gaps in what was asked for
+here. The architecture (shared `EventBus`, `ProjectState` CRUD/undo/
+autosave, the `Geometry` engine's shape-registry pattern) was built with
+exactly those future modules in mind, so adding one means writing a new
+model + registry entry, not re-architecting.
 
 ## Architecture
+
+Restructured into feature folders — each top-level folder answers one
+question ("where do reusable engines live", "where does column-specific
+logic live", "where does one workspace tab's code live") instead of
+everything sitting under a single generic `js/`:
 
 ```
 index.html
@@ -284,12 +374,28 @@ css/
   base.css          reset, typography, focus states
   layout.css        app shell grid, panels, resizers, canvas chrome
   components.css    lists, forms, buttons, modal, toast, badges
-js/
-  core/
-    eventbus.js     tiny pub/sub — decouples state from UI
-    storage.js      localStorage wrapper, namespaced keys
-    state.js        ProjectState: CRUD, undo/redo, autosave, import/export
-  models/
+
+libs/               Reusable engines with zero app-specific knowledge —
+                    nothing in here imports from modules/ or workspaces/.
+  cadViewport.js    Generic multi-instance CAD grid + camera engine
+                    (App.CadViewport). Owns the grid, HUD, origin
+                    marker, and pan/zoom/export machinery any view can
+                    plug into. Never edited per-project.
+  cadGrid.js        Thin, project-specific shim: wires ONE grid-only
+                    App.CadViewport instance to the existing plan view's
+                    #canvas-stage, so canvas.js's own pan/zoom keeps full
+                    ownership and just calls .updateView()/.setCursor().
+
+core/               App-wide plumbing with no domain knowledge.
+  eventbus.js       tiny pub/sub — decouples state from UI
+  storage.js        localStorage wrapper, namespaced keys
+  state.js          ProjectState: CRUD, undo/redo, autosave, import/export
+
+modules/            One folder per structural element type. Only
+                    "column" exists today — a future "beam" or
+                    "footing" module is a sibling folder here, following
+                    the same shape (data model + geometry + calc, no UI).
+  column/
     columnTypes.js  shape → geometry-field schema registry (extensible)
     column.js       Column factory, cloning, id generation
     geometry.js     outline building, polygon offsetting, bar placement +
@@ -299,25 +405,105 @@ js/
     calc.js         steel %, spacing checks, volumes, weights, safety
                     checks, project totals, BBS schedule (pure functions)
     reportData.js   assembles column/project data for the PDF/Excel report
-  ui/
-    theme.js, panels.js, toast.js
-    columnList.js, propertiesPanel.js, canvas.js, calcPanel.js,
-    bbsPanel.js, reportPanel.js, toolbar.js, statusbar.js
-  main.js           boot sequence
+
+panel/              The persistent left (column schedule) and right
+                    (properties) side panels — visible no matter which
+                    workspace tab is active.
+  panels.js         drag-to-resize the left/right panel dividers
+  columnList.js      searchable column list: add/rename/duplicate/delete
+  propertiesPanel.js dynamic form for the selected column's properties
+
+workspaces/         One folder per workspace tab (the tab strip above
+                    the main stage). Each owns its own pan/zoom/render
+                    loop and DOM; they only talk to each other through
+                    App.state/App.bus, never directly.
+  cross-section/
+    canvas.js        orchestrator: pan/zoom, drag interaction, Placement
+                     Tools, export, CAD-grid sync — no drawing code itself
+    views/
+      crossSectionView.js  pure SVG drawing (concrete outline, bars,
+                     dimensions, leaders) with zero interaction/pan/zoom
+                     of its own — a future elevation or rebar-detail view
+                     is a sibling file here, reusable by the same canvas.js
+  calculations/
+    calcPanel.js     the Calculations tab
+  bbs/
+    bbsPanel.js      the BBS Schedule tab
+  report/
+    reportPanel.js   the PDF Report tab (PDF + Excel generation)
+
+ui/                 App-wide chrome not tied to one workspace or panel.
+  theme.js, toast.js, toolbar.js, statusbar.js
+
+main.js             boot sequence
+tests/
+  run-all.js        regression suite for modules/column/*.js (no browser needed)
 ```
 
-Design choices made for future modules (beams, footings, slabs, stair,
-pile caps, retaining walls, shear walls — the nav rail already has
-locked slots for these):
+Why the split, concretely:
 
-- Nothing is hardcoded per-shape outside `models/columnTypes.js`. Adding
-  a shape is one registry entry; the properties panel and canvas both
-  read it generically.
-- `ProjectState` and `EventBus` are generic enough that a future
-  `BeamModel` / `FootingModel` can reuse the same CRUD, undo/redo and
+- **`libs/` vs `modules/` vs `workspaces/`** is a dependency direction,
+  not just a filing convenience: `libs/` knows nothing about columns or
+  workspaces; `modules/column/` knows about columns but nothing about
+  any specific UI; `workspaces/*/` know about both and are the only
+  layer allowed to touch the DOM for their own tab. `panel/` and `ui/`
+  sit alongside workspaces at the same "knows about the DOM" level, but
+  aren't scoped to one tab.
+- **`workspaces/cross-section/views/`** exists because the drawing logic
+  (what a cross-section looks like) and the interaction/orchestration
+  logic (pan, zoom, drag, HUD, export) are genuinely different concerns
+  that were tangled into one file before this pass. `canvas.js` now
+  calls `App.Views.CrossSection.build(col, opts)` and wires interaction
+  onto whatever it returns; a future elevation view or a rebar-detail
+  zoom would be `views/elevationView.js` exposing its own
+  `App.Views.Elevation.build(...)`, reusable by the same orchestrator
+  without touching its pan/zoom/HUD code at all.
+- Nothing is hardcoded per-shape outside `modules/column/columnTypes.js`.
+  Adding a shape is one registry entry; the properties panel and the
+  cross-section view both read it generically.
+- `ProjectState` and `EventBus` (in `core/`) are generic enough that a
+  future `modules/beam/` can reuse the same CRUD, undo/redo, and
   autosave plumbing rather than duplicating it.
 - All modules communicate only through `App.bus` events — no module
   reaches into another's internals.
+
+## CAD Viewport integration
+
+The Cross-Section workspace's background used to be a flat, fixed 24px
+CSS `background-image` grid — decorative only, no coordinates, no
+adaptive spacing. It's now a real grid, rendered by `libs/cadViewport.js`
+(a generic, multi-instance CAD grid/camera engine — unmodified, per the
+brief) through `libs/cadGrid.js` (a small shim that wires exactly one
+`grid-only` instance to the existing `#canvas-stage`).
+
+**Who owns what stayed the same on purpose.** `canvas.js` already owned
+pan/zoom of `#canvas-viewport` before this change, and still does —
+integrating the grid didn't move that ownership. In `grid-only` mode,
+`App.CadViewport` draws only the grid/HUD-gear/origin-marker overlay; it
+never touches `#canvas-viewport`'s own transform. `canvas.js` just
+reports its camera to the grid via `App.CadGrid.updateView(scale, panX,
+panY, originX, originY)` every time it changes (pan, zoom, or a new
+column selected — different columns have different heights, so the
+origin recomputes each render). The settings-gear menu the grid adds to
+the existing HUD doesn't duplicate any zoom/export logic either — its
+own "Zoom In"/"Export SVG"/etc. buttons just proxy-click the app's real
+HUD buttons (`resolveEl(id).click()` inside `cadViewport.js`), so there
+is exactly one implementation of each action, not two competing ones.
+
+**Positive quadrant, top-right.** `cadViewport.js`'s own coordinate math
+already treats "up" as positive Y (`cadY = originY - svgY` in its
+`screenToWorld`) — that part needed no change. What `canvas.js` decides
+is *where* the origin sits: at the bottom-left corner of whatever
+column is currently drawn, rather than at a fixed point. Since the
+column extends up and to the right from there in world terms, it always
+sits in the positive-X/positive-Y quadrant — visually top-right of the
+grid's origin marker and axis lines — regardless of which column is
+selected or how it's panned/zoomed.
+
+Also wired: live pointer world-coordinates (`App.CadGrid.setCursor()`/
+`.clearCursor()` on the stage's own pointermove/leave), so the grid's
+optional coordinate readout reflects real mm positions on the drawing,
+not just raw screen pixels.
 
 ## One deviation from the original spec, on purpose
 
@@ -336,6 +522,65 @@ other phase — drawing, placement, all calculations, the BBS schedule —
 still works with zero network access; only clicking "Generate PDF
 Report" or "Export Excel Workbook" needs one, and the Report tab says
 so plainly if those libraries didn't load.
+
+The brief asked for Lucide Icons via CDN. Since this app promises to
+"work completely offline," every icon here is instead a small inline
+SVG with no external icon-font dependency — so nothing breaks if it's
+opened with no network available. Google Fonts (Inter / JetBrains Mono)
+is still loaded from CDN for typography polish, but fails gracefully to
+system fonts if offline (see the `font-family` fallback chain in
+`css/variables.css`).
+
+The one *intentional* exception is Phase 8's export libraries (jsPDF,
+jspdf-autotable, SheetJS) — PDF/Excel export inherently needs a library,
+and the brief explicitly names these as allowed CDN dependencies. Every
+other phase — drawing, placement, all calculations, the BBS schedule —
+still works with zero network access; only clicking "Generate PDF
+Report" or "Export Excel Workbook" needs one, and the Report tab says
+so plainly if those libraries didn't load.
+
+## Known Limitations — a single reference
+
+Every one of these is disclosed inline where it's relevant (in the
+calc engine's own `note` fields, in safety-check messages, or in this
+README's per-phase sections above) — collected here in one place for
+a quick trust-check before relying on a number for real detailing:
+
+- **Non-IS design codes are approximations.** IS 456 / IS 13920 formulas
+  are implemented from the actual code clauses. ACI 318, Eurocode 2, and
+  BS 8110 reuse the IS 456 bond-stress method and a simplified min/max
+  steel-% table as *generic* stand-ins — Eurocode 2's real minimum
+  steel-% depends on axial load, which this tool doesn't take as input.
+  Every dev/lap number for a non-IS code says so next to the value.
+- **Longitudinal bar length assumes one lap per floor.** Cutting length
+  = floor-to-floor height + one tension lap length, i.e. "this bar laps
+  into the lift above." It doesn't model multi-story continuous runs,
+  foundation dowel/footing anchorage detail, or roof-level termination
+  differently from a typical floor.
+- **Hook length, bend deduction, and tie cutting length use commonly
+  taught BBS practice values** (e.g. 10d/8d hooks, 2d per 90° bend),
+  not a full IS 2502 bend-radius derivation.
+- **The 25mm/30φ/24φ/450mm-style floor values throughout** (minimum
+  clear spacing, lap-length floors, minimum cover, the no-lap-zone
+  formula) are the commonly-cited teaching figures for each, not a
+  substitute for checking the full code clause on a real project.
+- **Congestion and cover checks are simplified proxies** (a bars-per-m²
+  density threshold; a flat cover floor), not exposure-condition- or
+  fire-rating-specific values.
+- **L/T/custom shapes' "top/bottom/left-face/right-face" placement**
+  picks the single longest edge in that direction — a shape with two
+  edges at the same extreme (an unusual L configuration) only gets bars
+  on one of them.
+- **The estimated cost figures** are a linear `weight × rate` /
+  `volume × rate` calculation from the project's own unit rates — no
+  wastage factor, formwork, labor, or overheads.
+
+None of these are bugs — they're the deliberate scope line between "a
+genuinely useful engineering tool" and "a certified design office
+deliverable." The one thing that *was* a real bug (the inset-geometry
+inversion on undersized sections) was found and fixed in Phase 9, see
+above — that's a different category from the simplifications listed
+here, which are intentional and disclosed rather than discovered.
 
 ## Design intent
 

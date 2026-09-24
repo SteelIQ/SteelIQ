@@ -14,6 +14,7 @@
   const state = global.App.state;
   const bus = global.App.bus;
   const Geometry = global.App.Geometry;
+  const DevLap = global.App.DevLap;
   const { ColumnTypes, CONCRETE_GRADES, STEEL_GRADES, DESIGN_CODES, BAR_DIAMETERS } = global.App;
 
   const root = () => document.getElementById('properties-body');
@@ -46,18 +47,19 @@
     return `Mark ${b.markNumber} · bar ${b.indexInGroup + 1}/${b.countInGroup} — T${b.diameter}`;
   }
 
-  /** First bar pair in a config that isn't already connected by an
-   *  existing cross-tie leg — used to seed a sensible default when adding
-   *  a new cross-tie from the panel (mirrors canvas.js's own duplicate-
-   *  pair guard, so a panel-created tie can never silently duplicate one
-   *  a canvas pick already made). Returns null once every pair in the
-   *  column is already connected. */
-  function pickDefaultCrossPair(resolvedBars, existingLegs) {
+  /** First bar pair in the column that isn't already connected by an
+   *  existing cross-tie — used to seed a sensible default when adding a
+   *  new cross-tie from the panel (mirrors canvas.js's own duplicate-pair
+   *  guard, so a panel-created tie can never silently duplicate one a
+   *  canvas pick already made). Returns null once every pair in the
+   *  column is already connected. `ties` is the column's whole flat
+   *  ties array — main ties are simply skipped by the role check below. */
+  function pickDefaultCrossPair(resolvedBars, ties) {
     for (let i = 0; i < resolvedBars.length; i++) {
       for (let j = i + 1; j < resolvedBars.length; j++) {
         const a = resolvedBars[i], b = resolvedBars[j];
-        const dup = existingLegs.some((leg) => leg.role === 'cross'
-          && ((sameAnchor(leg.anchorA, a) && sameAnchor(leg.anchorB, b)) || (sameAnchor(leg.anchorA, b) && sameAnchor(leg.anchorB, a))));
+        const dup = ties.some((t) => t.role === 'cross'
+          && ((sameAnchor(t.anchorA, a) && sameAnchor(t.anchorB, b)) || (sameAnchor(t.anchorA, b) && sameAnchor(t.anchorB, a))));
         if (!dup) {
           return {
             anchorA: { groupId: a.groupId, indexInGroup: a.indexInGroup },
@@ -159,9 +161,13 @@
 
       <div class="panel-section">
         <div class="section-collapse"><h4>Ties / Stirrups</h4></div>
-        <div class="field-hint" style="margin-bottom:8px;">Cross-ties restrain specific longitudinal bars — pick two bars on the drawing (canvas → Placement Tools → "+ Cross-Tie", always adds to Configuration 1), or add/edit them directly per configuration below.</div>
-        <div id="tie-configs">${col.ties.map((cfg, i) => tieConfigRow(cfg, i, col, resolvedBars)).join('')}</div>
-        <button class="btn btn-block" id="btn-add-tie-config" style="margin-top:6px;">+ Add Tie Configuration</button>
+        <div class="field-hint" style="margin-bottom:8px;">Every tie — the main hoop or a cross-tie — has its own diameter, hook angle, and spacing. Cross-ties restrain specific longitudinal bars: pick two bars on the drawing (canvas → Placement Tools → "+ Cross-Tie"), or add/edit them directly below.</div>
+        <div id="tie-list">${col.ties.map((tie, i) => tieRow(tie, i, col, resolvedBars)).join('')}</div>
+        <div class="field-row" style="margin-top:6px;">
+          <button class="btn btn-block" id="btn-add-main-tie">+ Add Main Hoop</button>
+          <button class="btn btn-block" id="btn-add-cross-tie-flat" ${resolvedBars.length >= 2 ? '' : 'disabled'}>+ Add Cross-Tie</button>
+        </div>
+        ${resolvedBars.length < 2 ? `<div class="field-hint">A cross-tie needs at least 2 longitudinal bars in the column first.</div>` : ''}
       </div>
 
       <div class="panel-section">
@@ -185,6 +191,13 @@
     const diamOptions = BAR_DIAMETERS.map((d) => `<option value="${d}" ${d === bar.diameter ? 'selected' : ''}>${d}mm</option>`).join('');
     const placements = ['corner', 'middle', 'top', 'bottom', 'left-face', 'right-face', 'custom'];
     const placeOptions = placements.map((p) => `<option value="${p}" ${p === bar.placement ? 'selected' : ''}>${p}</option>`).join('');
+    const roleOptions = ['corner', 'face', 'inner'].map((r) => `<option value="${r}" ${r === bar.role ? 'selected' : ''}>${r}</option>`).join('');
+    const zoneOptions = ['outer-perimeter', 'inner-ring-1', 'inner-ring-2'].map((z) => `<option value="${z}" ${z === bar.layoutZone ? 'selected' : ''}>${z}</option>`).join('');
+    const modeOptions = [
+      { value: 'corners', label: 'corners' },
+      { value: 'face-distributed', label: 'face-distributed' },
+      { value: 'ring-distributed', label: 'ring-distributed' },
+    ].map((m) => `<option value="${m.value}" ${m.value === bar.placementMode ? 'selected' : ''}>${m.label}</option>`).join('');
     const overridden = bar.manualPositions && bar.manualPositions.length === bar.count;
     return `
       <div data-bar-id="${bar.id}" style="margin-bottom:6px;">
@@ -194,6 +207,11 @@
           <div class="field" style="flex:1;"><label>Placement</label><select data-bar-field="placement">${placeOptions}</select></div>
           <button class="ci-action-btn danger" data-remove-bar="${bar.id}" style="margin-bottom:10px;">✕</button>
         </div>
+        <div class="field-row">
+          <div class="field" style="flex:1;"><label>Role</label><select data-bar-field="role">${roleOptions}</select></div>
+          <div class="field" style="flex:1;"><label>Layout Zone</label><select data-bar-field="layoutZone">${zoneOptions}</select></div>
+          <div class="field" style="flex:1;"><label>Placement Mode</label><select data-bar-field="placementMode">${modeOptions}</select></div>
+        </div>
         ${overridden ? `<div class="field-hint" style="display:flex;align-items:center;justify-content:space-between;">
           <span><span class="badge badge-neutral">hand-placed</span> positions overridden on the drawing</span>
           <button class="ci-action-btn" data-reset-group="${bar.id}" title="Reset this group to auto layout">↺</button>
@@ -201,69 +219,108 @@
       </div>`;
   }
 
-  function tieConfigRow(config, index, col, resolvedBars) {
-    const mainLeg = (config.legs || []).find((l) => l.role === 'main');
-    const crossLegs = (config.legs || []).filter((l) => l.role === 'cross');
-    const diamOptions = BAR_DIAMETERS.filter((d) => d <= 12).map((d) => `<option value="${d}" ${d === config.diameter ? 'selected' : ''}>${d}mm</option>`).join('');
-    const hookOptions = [135, 90].map((a) => `<option value="${a}" ${a === config.hook ? 'selected' : ''}>${a}°</option>`).join('');
-    const shapeOptions = mainLeg ? ['rectangular', 'circular'].map((s) => `<option value="${s}" ${s === mainLeg.shape ? 'selected' : ''}>${s}</option>`).join('') : '';
+  /** One row per flat tie (column.ties[i]) — a main hoop or a cross-tie,
+   *  each fully self-contained with its own diameter/hook/spacing, no
+   *  shared "configuration" wrapper (see column.js's tie schema notes:
+   *  a cross-tie can genuinely be a different diameter from the main
+   *  hoop now, which the old shared-config model couldn't represent). */
+  function tieRow(tie, index, col, resolvedBars) {
+    const diamOptions = BAR_DIAMETERS.filter((d) => d <= 12).map((d) => `<option value="${d}" ${d === tie.diameter ? 'selected' : ''}>${d}mm</option>`).join('');
+    const hookOptionsA = [135, 90, 180].map((a) => `<option value="${a}" ${a === tie.hookA ? 'selected' : ''}>${a}°</option>`).join('');
+    const hookOptionsB = [135, 90, 180].map((a) => `<option value="${a}" ${a === tie.hookB ? 'selected' : ''}>${a}°</option>`).join('');
+    const mainTieCount = col.ties.filter((t) => t.role === 'main').length;
+    const canRemove = tie.role === 'cross' || mainTieCount > 1; // always keep at least one main hoop
+    const familyOptions = (tie.role === 'main'
+      ? ['perimeter-hoop', 'inner-hoop', 'circular-hoop']
+      : ['cross-tie']).map((f) => `<option value="${f}" ${f === tie.family ? 'selected' : ''}>${f}</option>`).join('');
+    const ringLevelOptions = (tie.role === 'main'
+      ? ['outer', 'inner-1', 'inner-2']
+      : ['cross']).map((r) => `<option value="${r}" ${r === tie.ringLevel ? 'selected' : ''}>${r}</option>`).join('');
+    const levelPatternOptions = ['primary-hoop', 'secondary-hoop', 'lap-zone'].map((p) => `<option value="${p}" ${p === tie.levelPattern ? 'selected' : ''}>${p}</option>`).join('');
 
-    // Main hoop's "path" is every longitudinal bar in the column — every
-    // bar group is placed on some inset ring of the same outline (there's
-    // no interior/core bar placement mode in this app), so the main
-    // perimeter tie geometrically restrains all of them, always. That's
-    // shown here for visibility (this IS the tie's real path), but isn't
-    // a per-bar picklist the way cross-ties are — there's nothing to
-    // choose, the main hoop encloses the whole section by definition.
-    const mainPathHtml = mainLeg ? `
-      <div class="field-hint" style="margin-top:2px;">
-        Path: encloses all ${resolvedBars.length} longitudinal bar(s) — marks ${Array.from(new Set(resolvedBars.map((b) => b.markNumber))).sort((a, b) => a - b).join(', ') || '—'}.
-      </div>` : '';
+    // Live hook extension — recomputed from THIS tie's own diameter/angle
+    // on every render, so it visibly changes the moment either input
+    // changes (DevLap.hookLength already scales with both; this just
+    // makes that fact visible instead of only affecting numbers buried
+    // in the BBS tab). Read-only: it's a derived engineering result, not
+    // an independent input — editing it directly would let it silently
+    // disagree with the BBS row computed from the same formula.
+    const hookExtensionHtml = DevLap ? `
+      <div class="field-hint" style="margin-top:2px;">Hook extension: <strong>${Math.round(DevLap.hookLength(tie.diameter, tie.hook))}mm</strong> per end (${tie.hook}° × ${tie.diameter}mm dia — updates with either field).</div>` : '';
 
-    const crossLegRows = crossLegs.map((leg) => {
-      const stale = (!leg.anchorA || !resolvedBars.some((b) => sameAnchor(b, leg.anchorA)))
-        || (!leg.anchorB || !resolvedBars.some((b) => sameAnchor(b, leg.anchorB)));
+    const spacingFields = `
+      <div class="field-row">
+        <div class="field"><label>Spacing (End Zone)</label><input type="number" min="25" step="5" value="${tie.spacingEnd}" data-tie-field="spacingEnd" /></div>
+        <div class="field"><label>Spacing (Middle)</label><input type="number" min="25" step="5" value="${tie.spacingMiddle}" data-tie-field="spacingMiddle" /></div>
+      </div>
+      <div class="field"><label>End Zone Length</label><input type="number" min="100" step="10" value="${tie.endZoneLength}" data-tie-field="endZoneLength" /></div>`;
+
+    if (tie.role === 'main') {
+      const shapeOptions = ['rectangular', 'circular'].map((s) => `<option value="${s}" ${s === tie.shape ? 'selected' : ''}>${s}</option>`).join('');
+      // Main hoop's "path" is every longitudinal bar in the column — every
+      // bar group is placed on some inset ring of the same outline
+      // (there's no interior/core bar placement mode in this app), so the
+      // main perimeter tie geometrically restrains all of them, always.
+      // Shown for visibility (this IS the tie's real path), not as a
+      // picklist — there's nothing to choose, it encloses the section by
+      // definition.
       return `
-        <div data-cross-leg-id="${leg.id}" style="border:1px dashed var(--border); border-radius:var(--radius-sm, 4px); padding:6px 8px; margin-bottom:6px;">
-          <div class="field-row" style="align-items:flex-end;">
-            <div class="field" style="flex:1;">
-              <label>Bar A</label>
-              <select data-cross-anchor="A" data-tie-leg="${leg.id}" data-tie-config="${config.id}">${anchorOptionsHtml(resolvedBars, leg.anchorA, leg.anchorB)}</select>
-            </div>
-            <div class="field" style="flex:1;">
-              <label>Bar B</label>
-              <select data-cross-anchor="B" data-tie-leg="${leg.id}" data-tie-config="${config.id}">${anchorOptionsHtml(resolvedBars, leg.anchorB, leg.anchorA)}</select>
-            </div>
-            <button class="ci-action-btn danger" data-remove-tie-leg="${leg.id}" data-tie-config="${config.id}" title="Remove this cross-tie" style="margin-bottom:10px;">✕</button>
+        <div data-tie-id="${tie.id}" style="border:1px solid var(--border); border-radius:var(--radius-md); padding:10px; margin-bottom:8px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+            <span class="badge badge-neutral">Main Hoop</span>
+            ${canRemove ? `<button class="ci-action-btn danger" data-remove-tie="${tie.id}" title="Remove this tie">✕</button>` : ''}
           </div>
-          ${stale ? `<div class="notice" style="margin-top:4px; border-color:var(--warning);">${infoIcon()}<span>This cross-tie's bar no longer exists (group deleted or shrunk) — pick a replacement above or remove it.</span></div>` : ''}
+          <div class="field-row">
+            <div class="field"><label>Diameter</label><select data-tie-field="diameter">${diamOptions}</select></div>
+            <div class="field"><label>Hook A</label><select data-tie-field="hookA">${hookOptionsA}</select></div>
+            <div class="field"><label>Hook B</label><select data-tie-field="hookB">${hookOptionsB}</select></div>
+          </div>
+          ${hookExtensionHtml}
+          ${spacingFields}
+          <div class="field-row">
+            <div class="field"><label>Family</label><select data-tie-field="family">${familyOptions}</select></div>
+            <div class="field"><label>Ring Level</label><select data-tie-field="ringLevel">${ringLevelOptions}</select></div>
+            <div class="field"><label>Level Pattern</label><select data-tie-field="levelPattern">${levelPatternOptions}</select></div>
+          </div>
+          <div class="field"><label>Shape</label><select data-tie-field="shape">${shapeOptions}</select></div>
+          <div class="field-hint" style="margin-top:2px;">
+            Path: encloses all ${resolvedBars.length} longitudinal bar(s) — marks ${Array.from(new Set(resolvedBars.map((b) => b.markNumber))).sort((a, b) => a - b).join(', ') || '—'}.
+          </div>
         </div>`;
-    }).join('');
+    }
 
-    const canAddCross = resolvedBars.length >= 2;
-
+    // role === 'cross'
+    const stale = (!tie.anchorA || !resolvedBars.some((b) => sameAnchor(b, tie.anchorA)))
+      || (!tie.anchorB || !resolvedBars.some((b) => sameAnchor(b, tie.anchorB)));
     return `
-      <div data-tie-config-id="${config.id}" style="border:1px solid var(--border); border-radius:var(--radius-md); padding:10px; margin-bottom:8px;">
+      <div data-tie-id="${tie.id}" style="border:1px solid var(--border); border-radius:var(--radius-md); padding:10px; margin-bottom:8px;">
         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
-          <span class="field-hint" style="font-weight:600; color:var(--text-secondary); margin:0;">Configuration ${index + 1}</span>
-          ${col.ties.length > 1 ? `<button class="ci-action-btn danger" data-remove-tie-config="${config.id}" title="Remove this configuration">✕</button>` : ''}
+          <span class="badge badge-neutral">Cross-Tie</span>
+          <button class="ci-action-btn danger" data-remove-tie="${tie.id}" title="Remove this tie">✕</button>
         </div>
         <div class="field-row">
-          <div class="field"><label>Diameter</label><select data-tie-config-field="diameter">${diamOptions}</select></div>
-          <div class="field"><label>Hook Angle</label><select data-tie-config-field="hook">${hookOptions}</select></div>
+          <div class="field"><label>Diameter</label><select data-tie-field="diameter">${diamOptions}</select></div>
+          <div class="field"><label>Hook A</label><select data-tie-field="hookA">${hookOptionsA}</select></div>
+          <div class="field"><label>Hook B</label><select data-tie-field="hookB">${hookOptionsB}</select></div>
         </div>
+        ${hookExtensionHtml}
+        ${spacingFields}
         <div class="field-row">
-          <div class="field"><label>Spacing (End Zone)</label><input type="number" min="25" step="5" value="${config.spacingEnd}" data-tie-config-field="spacingEnd" /></div>
-          <div class="field"><label>Spacing (Middle)</label><input type="number" min="25" step="5" value="${config.spacingMiddle}" data-tie-config-field="spacingMiddle" /></div>
+          <div class="field"><label>Family</label><select data-tie-field="family">${familyOptions}</select></div>
+          <div class="field"><label>Ring Level</label><select data-tie-field="ringLevel">${ringLevelOptions}</select></div>
+          <div class="field"><label>Level Pattern</label><select data-tie-field="levelPattern">${levelPatternOptions}</select></div>
         </div>
-        <div class="field"><label>End Zone Length</label><input type="number" min="100" step="10" value="${config.endZoneLength}" data-tie-config-field="endZoneLength" /></div>
-        ${mainLeg
-          ? `<div class="field"><label>Main Hoop Shape</label><select data-tie-leg-shape="${mainLeg.id}">${shapeOptions}</select></div>${mainPathHtml}`
-          : `<div class="notice">${infoIcon()}<span>No main perimeter hoop in this configuration — cross-tie legs only.</span></div>`}
-        <div class="field-hint" style="margin-top:8px; margin-bottom:4px;">Cross-ties (${crossLegs.length}) — the bars each one restrains:</div>
-        ${crossLegRows}
-        <button class="btn btn-block" data-add-cross-tie="${config.id}" ${canAddCross ? '' : 'disabled'} style="margin-top:2px;">+ Add Cross-Tie to this Configuration</button>
-        ${!canAddCross ? `<div class="field-hint">Needs at least 2 longitudinal bars in the column first.</div>` : ''}
+        <div class="field-row" style="align-items:flex-end;">
+          <div class="field" style="flex:1;">
+            <label>Bar A</label>
+            <select data-cross-anchor="A" data-tie-id="${tie.id}">${anchorOptionsHtml(resolvedBars, tie.anchorA, tie.anchorB)}</select>
+          </div>
+          <div class="field" style="flex:1;">
+            <label>Bar B</label>
+            <select data-cross-anchor="B" data-tie-id="${tie.id}">${anchorOptionsHtml(resolvedBars, tie.anchorB, tie.anchorA)}</select>
+          </div>
+        </div>
+        ${stale ? `<div class="notice" style="margin-top:4px; border-color:var(--warning);">${infoIcon()}<span>This cross-tie's bar no longer exists (group deleted or shrunk) — pick a replacement above or remove it.</span></div>` : ''}
       </div>`;
   }
 
@@ -308,7 +365,22 @@
           input.value = count;
           bar.count = count;
         } else {
-          bar[field] = field === 'diameter' ? Number(input.value) : input.value;
+          if (field === 'diameter') bar[field] = Number(input.value);
+          else bar[field] = input.value;
+          if (field === 'placement') {
+            if (bar.placement === 'corner') {
+              bar.role = 'corner';
+              bar.placementMode = 'corners';
+              bar.layoutZone = bar.layoutZone || 'outer-perimeter';
+            } else if (['top', 'bottom', 'left-face', 'right-face'].includes(bar.placement)) {
+              bar.role = 'face';
+              bar.placementMode = 'face-distributed';
+              bar.faces = [bar.placement === 'left-face' ? 'left' : bar.placement === 'right-face' ? 'right' : bar.placement];
+            } else {
+              bar.role = 'inner';
+              bar.placementMode = 'ring-distributed';
+            }
+          }
         }
         // Count/diameter/placement changes invalidate any hand-placed
         // positions from Phase 5's drag editor — fall back to auto layout
@@ -341,7 +413,7 @@
 
     const addBarBtn = document.getElementById('btn-add-bar');
     if (addBarBtn) addBarBtn.addEventListener('click', () => {
-      col.bars.push({ id: global.App.ColumnModel.nextId(), diameter: 12, count: 2, placement: 'middle', manualPositions: null });
+      col.bars.push(global.App.ColumnModel.defaultBar({ diameter: 12, count: 2, placement: 'middle', role: 'inner', placementMode: 'ring-distributed' }));
       state.updateColumn(col.id, { bars: col.bars });
       render();
     });
@@ -350,120 +422,109 @@
 
     global.App.ColumnModel.normalizeTies(col);
 
-    root().querySelectorAll('[data-tie-config-field]').forEach((input) => {
+    root().querySelectorAll('[data-tie-field]').forEach((input) => {
       input.addEventListener('change', () => {
-        const row = input.closest('[data-tie-config-id]');
-        const config = col.ties.find((c) => c.id === row.dataset.tieConfigId);
-        if (!config) return;
-        const field = input.dataset.tieConfigField;
-        if (field === 'diameter' || field === 'hook') {
-          config[field] = Number(input.value);
+        const row = input.closest('[data-tie-id]');
+        const tie = col.ties.find((t) => t.id === row.dataset.tieId);
+        if (!tie) return;
+        const field = input.dataset.tieField;
+        if (field === 'diameter' || field === 'hookA' || field === 'hookB') {
+          tie[field] = Number(input.value);
+          if (field === 'hookA') tie.hook = tie.hookA;
+        } else if (field === 'shape') {
+          tie.shape = input.value;
+        } else if (field === 'family' || field === 'ringLevel' || field === 'levelPattern') {
+          tie[field] = input.value;
         } else {
           let v = Number(input.value);
           if (Number.isNaN(v) || v < 25) v = 25;
           input.value = v;
-          config[field] = v;
+          tie[field] = v;
         }
         state.updateColumn(col.id, { ties: col.ties });
       });
     });
 
-    root().querySelectorAll('[data-tie-leg-shape]').forEach((select) => {
-      select.addEventListener('change', () => {
-        const legId = select.dataset.tieLegShape;
-        col.ties.forEach((c) => (c.legs || []).forEach((l) => { if (l.id === legId) l.shape = select.value; }));
-        state.updateColumn(col.id, { ties: col.ties });
-      });
-    });
-
-    root().querySelectorAll('[data-remove-tie-leg]').forEach((btn) => {
+    root().querySelectorAll('[data-remove-tie]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const config = col.ties.find((c) => c.id === btn.dataset.tieConfig);
-        if (!config) return;
-        config.legs = config.legs.filter((l) => l.id !== btn.dataset.removeTieLeg);
+        const removing = col.ties.find((t) => t.id === btn.dataset.removeTie);
+        if (!removing) return;
+        if (removing.role === 'main' && col.ties.filter((t) => t.role === 'main').length <= 1) {
+          global.App.Toast.show('A column needs at least one main perimeter hoop — add another before removing this one.', { danger: true });
+          return;
+        }
+        col.ties = col.ties.filter((t) => t.id !== btn.dataset.removeTie);
         state.updateColumn(col.id, { ties: col.ties });
         render();
-        global.App.Toast.show('Cross-tie removed');
+        global.App.Toast.show(removing.role === 'main' ? 'Main hoop removed' : 'Cross-tie removed');
       });
     });
 
     // Editable cross-tie bar paths: changing either dropdown re-anchors
-    // that end of the leg to a different resolved bar. Same duplicate-
-    // pair guard as canvas.js's pick-mode ("A config already connects
-    // these two bars") — scoped to the leg's own configuration, since
-    // that's the unit a tie-diameter/spacing group actually shares.
+    // that end directly on the tie — no config lookup needed anymore,
+    // each tie owns its anchors outright. Same duplicate-pair guard
+    // canvas.js's pick-mode uses ("this pair is already connected"),
+    // scoped across every cross-tie in the column, not just one config's
+    // — under the flat model there's no grouping left to scope it to.
     root().querySelectorAll('[data-cross-anchor]').forEach((select) => {
       select.addEventListener('change', () => {
-        const config = col.ties.find((c) => c.id === select.dataset.tieConfig);
-        const leg = config && (config.legs || []).find((l) => l.id === select.dataset.tieLeg);
-        if (!config || !leg) return;
+        const tie = col.ties.find((t) => t.id === select.dataset.tieId);
+        if (!tie) return;
         const newAnchor = parseAnchorKey(select.value);
-        const otherAnchor = select.dataset.crossAnchor === 'A' ? leg.anchorB : leg.anchorA;
+        const otherAnchor = select.dataset.crossAnchor === 'A' ? tie.anchorB : tie.anchorA;
         if (sameAnchor(newAnchor, otherAnchor)) {
           global.App.Toast.show('A cross-tie needs two DIFFERENT bars.', { danger: true });
           render();
           return;
         }
-        const proposedA = select.dataset.crossAnchor === 'A' ? newAnchor : leg.anchorA;
-        const proposedB = select.dataset.crossAnchor === 'B' ? newAnchor : leg.anchorB;
-        const duplicate = config.legs.some((other) => other.id !== leg.id && other.role === 'cross'
+        const proposedA = select.dataset.crossAnchor === 'A' ? newAnchor : tie.anchorA;
+        const proposedB = select.dataset.crossAnchor === 'B' ? newAnchor : tie.anchorB;
+        const duplicate = col.ties.some((other) => other.id !== tie.id && other.role === 'cross'
           && ((sameAnchor(other.anchorA, proposedA) && sameAnchor(other.anchorB, proposedB))
             || (sameAnchor(other.anchorA, proposedB) && sameAnchor(other.anchorB, proposedA))));
         if (duplicate) {
-          global.App.Toast.show('This configuration already has a cross-tie connecting these two bars.', { danger: true });
+          global.App.Toast.show('Another cross-tie already connects these two bars.', { danger: true });
           render();
           return;
         }
-        if (select.dataset.crossAnchor === 'A') leg.anchorA = newAnchor; else leg.anchorB = newAnchor;
+        if (select.dataset.crossAnchor === 'A') tie.anchorA = newAnchor; else tie.anchorB = newAnchor;
         state.updateColumn(col.id, { ties: col.ties });
         render();
       });
     });
 
-    root().querySelectorAll('[data-add-cross-tie]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const config = col.ties.find((c) => c.id === btn.dataset.addCrossTie);
-        if (!config) return;
-        const pair = pickDefaultCrossPair(resolvedBars, config.legs || []);
-        if (!pair) {
-          global.App.Toast.show('Every bar pair in this configuration already has a cross-tie.', { danger: true });
-          return;
-        }
-        config.legs = config.legs || [];
-        config.legs.push({ id: global.App.ColumnModel.nextId(), role: 'cross', anchorA: pair.anchorA, anchorB: pair.anchorB });
-        state.updateColumn(col.id, { ties: col.ties });
-        render();
-        global.App.Toast.show('Cross-tie added — adjust its bars above if needed.');
-      });
-    });
-
-    root().querySelectorAll('[data-remove-tie-config]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (col.ties.length <= 1) { global.App.Toast.show('A column needs at least one tie configuration.', { danger: true }); return; }
-        const hasMainElsewhere = col.ties.some((c) => c.id !== btn.dataset.removeTieConfig && (c.legs || []).some((l) => l.role === 'main'));
-        const removing = col.ties.find((c) => c.id === btn.dataset.removeTieConfig);
-        const removingMain = removing && (removing.legs || []).some((l) => l.role === 'main');
-        if (removingMain && !hasMainElsewhere) {
-          global.App.Toast.show('This configuration holds the only main perimeter hoop — add a main hoop elsewhere first.', { danger: true });
-          return;
-        }
-        col.ties = col.ties.filter((c) => c.id !== btn.dataset.removeTieConfig);
-        state.updateColumn(col.id, { ties: col.ties });
-        render();
-      });
-    });
-
-    const addTieConfigBtn = document.getElementById('btn-add-tie-config');
-    if (addTieConfigBtn) addTieConfigBtn.addEventListener('click', () => {
-      // A new configuration starts with NO main leg (a column should only
-      // have one closed perimeter hoop) — it's for a separate cross-tie
-      // diameter/spacing group; add cross-ties to it by first moving them
-      // there, or use it for a rare genuinely-separate hoop if needed.
-      col.ties.push({
-        id: global.App.ColumnModel.nextId(), diameter: 8, spacingMiddle: 150, spacingEnd: 100, endZoneLength: 750, hook: 135, legs: [],
-      });
+    const addMainTieBtn = document.getElementById('btn-add-main-tie');
+    if (addMainTieBtn) addMainTieBtn.addEventListener('click', () => {
+      // A second main hoop is a genuine (if rare) real-world case — a
+      // column occasionally needs two nested closed hoops at different
+      // diameters. Seeded from the column's shape default, independent
+      // of any existing tie's settings.
+      col.ties.push(global.App.ColumnModel.defaultTie(col.type, { role: 'main', family: 'perimeter-hoop', ringLevel: 'outer' }));
       state.updateColumn(col.id, { ties: col.ties });
       render();
+      global.App.Toast.show('Main hoop added');
+    });
+
+    const addCrossTieBtn = document.getElementById('btn-add-cross-tie-flat');
+    if (addCrossTieBtn) addCrossTieBtn.addEventListener('click', () => {
+      const pair = pickDefaultCrossPair(resolvedBars, col.ties);
+      if (!pair) {
+        global.App.Toast.show('Every bar pair in this column already has a cross-tie.', { danger: true });
+        return;
+      }
+      // Seeded from the main hoop's diameter/hook/spacing by default (so
+      // it repeats at the same elevations as the hoop, matching what a
+      // canvas pick has always done) — but it's now a genuinely separate
+      // tie the user can immediately re-diameter/re-space independently,
+      // which the old shared-configuration model couldn't offer.
+      const mainTie = col.ties.find((t) => t.role === 'main');
+      const seed = mainTie
+        ? { diameter: mainTie.diameter, hook: mainTie.hook, spacingMiddle: mainTie.spacingMiddle, spacingEnd: mainTie.spacingEnd, endZoneLength: mainTie.endZoneLength }
+        : {};
+      col.ties.push(global.App.ColumnModel.defaultTie(col.type, Object.assign({ role: 'cross', anchorA: pair.anchorA, anchorB: pair.anchorB }, seed)));
+      state.updateColumn(col.id, { ties: col.ties });
+      render();
+      global.App.Toast.show('Cross-tie added — adjust its bars or spacing above if needed.');
     });
 
     const notes = document.getElementById('col-notes');

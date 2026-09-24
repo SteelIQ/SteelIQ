@@ -9,17 +9,12 @@
  * Core idea for bar placement: every column shape (including circles,
  * approximated as a fine polygon) is reduced to an ordered vertex list.
  * Bars are placed by:
- *   - "corner"  -> directly on the shape's true vertices
- *   - "top/bottom/left-face/right-face" -> evenly spaced along whichever
- *      edge is classified as that face (by extreme position)
- *   - "middle/custom" -> evenly spaced around the full perimeter
- * Each bar group gets its own inward offset (cover + tie dia + bar
- * radius), because different diameter groups sit at different depths
- * from the same face — this is real detailing behaviour, not a visual
- * trick. Because the offset polygon preserves vertex/edge correspondence
- * with the outer polygon, a point described as "edge i, fraction t" on
- * the outer shape maps directly onto any inset polygon at the same
- * (i, t) — that correspondence is what makes per-group offsets cheap.
+ *   - "corner" / placementMode 'corners'
+ *   - face-distributed rows on specific faces
+ *   - ring-distributed rows around a perimeter or inner ring
+ * Each bar group keeps its own offset depth (cover + tie dia + bar
+ * radius), and can now also target a layout zone such as
+ * `outer-perimeter` or `inner-ring-1`.
  */
 (function (global) {
   'use strict';
@@ -40,22 +35,19 @@
     return p;
   }
 
-  /** Point at parametric fraction t (0..1) along edge (a -> b). */
   function lerp(a, b, t) { return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; }
 
-  /**
-   * Offset a (possibly concave, e.g. L/T) polygon inward by distance d.
-   * Works by shifting every edge along its inward normal, then
-   * re-intersecting consecutive offset edges to find new vertices.
-   * "Inward" is resolved per-edge by checking which normal direction
-   * points toward the polygon centroid, so winding order doesn't matter.
-   */
+  function vecSub(a, b) { return { x: a.x - b.x, y: a.y - b.y }; }
+  function vecAdd(a, b) { return { x: a.x + b.x, y: a.y + b.y }; }
+  function vecScale(a, s) { return { x: a.x * s, y: a.y * s }; }
+  function vecNorm(a) { const len = Math.hypot(a.x, a.y) || 1; return { x: a.x / len, y: a.y / len }; }
+
   function offsetPolygon(vertices, d) {
     const n = vertices.length;
     if (d <= 0) return vertices.map((v) => ({ x: v.x, y: v.y }));
     const centroid = polygonCentroid(vertices);
 
-    const offsetLines = []; // { p, dir } — a point on the offset line + its direction
+    const offsetLines = [];
     for (let i = 0; i < n; i++) {
       const a = vertices[i], b = vertices[(i + 1) % n];
       const dx = b.x - a.x, dy = b.y - a.y;
@@ -81,17 +73,11 @@
 
   function lineIntersect(p1, d1, p2, d2) {
     const denom = d1.x * d2.y - d1.y * d2.x;
-    if (Math.abs(denom) < 1e-9) return null; // parallel edges — keep original vertex
+    if (Math.abs(denom) < 1e-9) return null;
     const t = ((p2.x - p1.x) * d2.y - (p2.y - p1.y) * d2.x) / denom;
     return { x: p1.x + d1.x * t, y: p1.y + d1.y * t };
   }
 
-  /**
-   * Classify which edge index best represents each face direction, by
-   * picking the longest edge whose midpoint sits within `tol` of the
-   * bounding box's extreme on that axis. Works for simple rectilinear
-   * shapes and degrades gracefully (still picks *an* edge) for others.
-   */
   function classifyEdges(vertices) {
     const xs = vertices.map((v) => v.x), ys = vertices.map((v) => v.y);
     const minX = Math.min(...xs), maxX = Math.max(...xs);
@@ -120,17 +106,11 @@
     };
   }
 
-  /** Build the true-vertex outline (mm, local coordinates) for a column. */
   function buildOutline(column) {
     const g = column.geometry;
     switch (column.type) {
-      case 'square': {
-        const s = g.side;
-        return { vertices: rectVerts(s, s), isCircle: false };
-      }
-      case 'rectangle': {
-        return { vertices: rectVerts(g.length, g.width), isCircle: false };
-      }
+      case 'square': return { vertices: rectVerts(g.side, g.side), isCircle: false };
+      case 'rectangle': return { vertices: rectVerts(g.length, g.width), isCircle: false };
       case 'circular': {
         const r = g.diameter / 2;
         return {
@@ -161,26 +141,17 @@
           isCircle: false,
         };
       }
-      case 'custom': {
-        if (Array.isArray(g.vertices) && g.vertices.length >= 3) {
-          return { vertices: g.vertices, isCircle: false };
-        }
-        // Not drawn yet (brand-new custom column) — a placeholder
-        // rectangle so nothing downstream (area/centroid/bar layout)
-        // divides by zero while the person is about to draw it.
+      case 'custom':
+        if (Array.isArray(g.vertices) && g.vertices.length >= 3) return { vertices: g.vertices, isCircle: false };
         return { vertices: rectVerts(g.boundingLength || 600, g.boundingWidth || 600), isCircle: false };
-      }
-      default: {
+      default:
         return { vertices: rectVerts(g.boundingLength || 600, g.boundingWidth || 600), isCircle: false };
-      }
     }
   }
 
   function rectVerts(w, h) {
     return [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
   }
-
-  // -------------------------------------------------------- polygon validity
 
   function segmentsIntersect(p1, p2, p3, p4) {
     function cross(o, a, b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
@@ -197,14 +168,6 @@
     return false;
   }
 
-  /** Is this a valid simple polygon — at least 3 points, no duplicate
-   *  consecutive points, no two non-adjacent edges crossing, non-zero
-   *  area? A HARD gate before committing any hand-drawn custom shape: a
-   *  self-intersecting polygon doesn't error, it silently produces a
-   *  WRONG area/centroid/inertia (the shoelace/scanline math both assume
-   *  a simple polygon, with no way to detect the violation after the
-   *  fact) — so this has to be checked at the moment of drawing, not
-   *  discovered later from a nonsensical calc result. */
   function isValidSimplePolygon(vertices) {
     const n = vertices.length;
     if (n < 3) return { valid: false, reason: 'Needs at least 3 points.' };
@@ -235,164 +198,6 @@
     return pts;
   }
 
-  /**
-   * Place one bar group's bars (mm coordinates), given the column's
-   * outer outline. Returns [{ x, y }] in the same order/count as the
-   * group. `depth` is the inward offset (cover + tie dia + bar radius).
-   */
-  function placeGroupBars(outerVertices, edgeMap, group, depth) {
-    const n = outerVertices.length;
-    const inset = offsetPolygon(outerVertices, depth);
-    const count = Math.max(1, Number(group.count) || 1);
-    const positions = [];
-
-    if (group.placement === 'corner') {
-      const useCount = Math.min(count, n);
-      for (let i = 0; i < useCount; i++) positions.push(inset[i]);
-      if (count > n) {
-        // Overflow beyond available corners: spread the remainder around
-        // the whole perimeter rather than stacking bars on one vertex.
-        positions.push(...evenlyAroundPerimeter(outerVertices, inset, count - n, 0.5));
-      }
-    } else if (group.placement === 'top' || group.placement === 'bottom' || group.placement === 'left-face' || group.placement === 'right-face') {
-      const key = group.placement === 'left-face' ? 'left' : group.placement === 'right-face' ? 'right' : group.placement;
-      const edgeIdx = edgeMap[key];
-      if (edgeIdx === null || edgeIdx === undefined) {
-        positions.push(...evenlyAroundPerimeter(outerVertices, inset, count, 0.5));
-      } else {
-        const a = inset[edgeIdx], b = inset[(edgeIdx + 1) % n];
-        const margin = 0.14; // keep face bars clear of the corner bars
-        for (let i = 0; i < count; i++) {
-          const t = count === 1 ? 0.5 : margin + (i / (count - 1)) * (1 - 2 * margin);
-          positions.push(lerp(a, b, t));
-        }
-      }
-    } else {
-      // middle / custom — evenly around the full perimeter, phase-shifted
-      // half a step so bars don't land exactly on the corners.
-      positions.push(...evenlyAroundPerimeter(outerVertices, inset, count, 0.5));
-    }
-    return positions;
-  }
-
-  /** Evenly space `count` points around the inset polygon's perimeter,
-   *  parametrized by arc-length fraction on the OUTER polygon (so shapes
-   *  with unequal edge lengths, like L/T, still get visually even spacing)
-   *  then mapped to the inset polygon via (edgeIndex, localT) correspondence. */
-  function evenlyAroundPerimeter(outer, inset, count, phase) {
-    const n = outer.length;
-    const edgeLens = [];
-    for (let i = 0; i < n; i++) edgeLens.push(dist(outer[i], outer[(i + 1) % n]));
-    const total = edgeLens.reduce((a, b) => a + b, 0);
-
-    const points = [];
-    for (let k = 0; k < count; k++) {
-      const targetLen = ((k + phase) / count) * total;
-      let acc = 0, edgeIdx = 0, localT = 0;
-      for (let i = 0; i < n; i++) {
-        if (acc + edgeLens[i] >= targetLen) { edgeIdx = i; localT = (targetLen - acc) / (edgeLens[i] || 1); break; }
-        acc += edgeLens[i];
-        edgeIdx = i; localT = 1;
-      }
-      const a = inset[edgeIdx], b = inset[(edgeIdx + 1) % n];
-      points.push(lerp(a, b, localT));
-    }
-    return points;
-  }
-
-  /**
-   * Full placement pass for a column: returns every individual bar with
-   * its mm position, plus per-group spacing (center-to-center distance
-   * to the next bar in the same group, where that is meaningful).
-   */
-  function placeAllBars(column) {
-    const outline = buildOutline(column);
-    const edgeMap = classifyEdges(outline.vertices);
-
-    const bars = [];
-    column.bars.forEach((group, groupIndex) => {
-      const depth = groupDepth(column, group);
-      const positions = placeGroupBars(outline.vertices, edgeMap, group, depth);
-      positions.forEach((pos, i) => {
-        bars.push({
-          groupId: group.id,
-          groupIndex,
-          markNumber: groupIndex + 1,
-          diameter: group.diameter,
-          placement: group.placement,
-          x: pos.x,
-          y: pos.y,
-          indexInGroup: i,
-          countInGroup: positions.length,
-        });
-      });
-    });
-
-    recomputeSpacing(bars);
-    return { outline, edgeMap, bars };
-  }
-
-  /** Recompute (in place) center-to-center spacing to the next bar within
-   *  each group, by current index order. Shared by auto layout and by
-   *  Phase 5's manual-override merge, since a drag changes real distances. */
-  function recomputeSpacing(bars) {
-    const byGroup = {};
-    bars.forEach((b) => { (byGroup[b.groupId] = byGroup[b.groupId] || []).push(b); });
-    Object.values(byGroup).forEach((groupBars) => {
-      groupBars.sort((a, b) => a.indexInGroup - b.indexInGroup);
-      groupBars.forEach((b, i) => {
-        const nextB = groupBars[i + 1];
-        b.spacingToNext = nextB ? Math.round(dist(b, nextB)) : null;
-      });
-    });
-  }
-
-  /** The tie diameter that actually governs how far bars sit from the
-   *  concrete face: the main perimeter hoop's diameter (IS 456 detailing
-   *  — longitudinal bars sit inside the tie, so the tie's own thickness
-   *  is part of the offset). `column.ties` is the array-of-configurations
-   *  shape (see column.js's normalizeTies) — this mirrors exactly how
-   *  crossSectionView.js and calc.js already resolve the main leg, so
-   *  bar placement, the drawn tie ring, and the BBS weight all agree on
-   *  the same real diameter instead of three different assumptions.
-   *  Defensively normalizes first, the same way every other ties-reading
-   *  call site in the app does, so an old pre-array saved project (or a
-   *  hand-built test fixture using the old scalar shape) doesn't crash
-   *  or silently misread here. Falls back to 8mm only if no main leg is
-   *  configured at all (an already-invalid state calc.js's own safety
-   *  checks flag separately). */
-  function mainTieDiameter(column) {
-    const ColumnModel = global.App.ColumnModel;
-    if (ColumnModel && ColumnModel.normalizeTies) ColumnModel.normalizeTies(column);
-    const ties = Array.isArray(column.ties) ? column.ties : [];
-    const mainConfig = ties.find((c) => (c.legs || []).some((l) => l.role === 'main'));
-    return (mainConfig && mainConfig.diameter) || 8;
-  }
-
-  /** Inward offset for one bar group: cover + tie diameter + this group's
-   *  own bar radius. Different-diameter groups genuinely sit at different
-   *  depths from the same face — exported so Phase 5's drag/snap logic can
-   *  recompute the exact same ring a bar was auto-placed on.
-   *
-   *  Clamped to maxSafeDepth(): offsetting a polygon inward by more than
-   *  half its smallest dimension makes the inset polygon invert (winding
-   *  reverses, vertices cross the section's centerline) — verified with
-   *  a standalone test before this clamp existed, where a 150mm column
-   *  with a large cover+tie+bar depth produced bars mirrored to the
-   *  wrong side of center instead of failing loudly. Clamping keeps bar
-   *  positions inside a real, non-degenerate core; runSafetyChecks() in
-   *  calc.js surfaces a warning whenever the clamp actually engages, so
-   *  the geometric fix doesn't silently hide an input problem. */
-  function groupDepth(column, group) {
-    const tieDia = mainTieDiameter(column);
-    const cover = column.geometry.clearCover || 40;
-    const raw = cover + tieDia + group.diameter / 2;
-    return Math.min(raw, maxSafeDepth(buildOutline(column)));
-  }
-
-  /** The largest inward offset that still leaves a real, non-inverted
-   *  core — half the smallest bounding dimension, minus a 2mm margin so
-   *  the result never collapses to a single point. */
   function maxSafeDepth(outline) {
     if (outline.isCircle) return Math.max(2, outline.circle.r - 2);
     const xs = outline.vertices.map((v) => v.x), ys = outline.vertices.map((v) => v.y);
@@ -401,9 +206,32 @@
     return Math.max(2, Math.min(w, h) / 2 - 2);
   }
 
-  /** Same as groupDepth() but also reports whether clamping actually
-   *  engaged — calc.js uses this to surface a safety-check warning
-   *  instead of silently reshaping the bar ring. */
+  function safeDepth(outline, rawDepth) {
+    return Math.min(rawDepth, maxSafeDepth(outline));
+  }
+
+  function zoneDepthForLabel(outline, label) {
+    const max = maxSafeDepth(outline);
+    if (label === 'inner-ring-2') return Math.min(max, max * 0.82);
+    if (label === 'inner-ring-1') return Math.min(max, max * 0.62);
+    return 0;
+  }
+
+  function mainTieDiameter(column) {
+    const ColumnModel = global.App.ColumnModel;
+    if (ColumnModel && ColumnModel.normalizeTies) ColumnModel.normalizeTies(column);
+    const ties = Array.isArray(column.ties) ? column.ties : [];
+    const mainTie = ties.find((t) => t.role === 'main' && (t.ringLevel || 'outer') === 'outer');
+    return (mainTie && mainTie.diameter) || ((ties.find((t) => t.role === 'main') || {}).diameter) || 8;
+  }
+
+  function groupDepth(column, group) {
+    const tieDia = mainTieDiameter(column);
+    const cover = column.geometry.clearCover || 40;
+    const raw = cover + tieDia + group.diameter / 2;
+    return Math.min(raw, maxSafeDepth(buildOutline(column)));
+  }
+
   function groupDepthInfo(column, group) {
     const tieDia = mainTieDiameter(column);
     const cover = column.geometry.clearCover || 40;
@@ -413,26 +241,21 @@
     return { raw, safe, wasClamped: safe < raw - 1e-6 };
   }
 
-  /** Clamp any raw inward-offset distance (e.g. a cover line or tie-ring
-   *  offset computed directly, outside groupDepth()) to the same safe
-   *  maximum, so every place that offsets this column's outline inward
-   *  is protected against inversion consistently. */
-  function safeDepth(outline, rawDepth) {
-    return Math.min(rawDepth, maxSafeDepth(outline));
-  }
-
-  /** The inset shape (ring) a given group's bars sit on — a polygon for
-   *  every shape except true circles, which keep an exact circular ring.
-   *  `depth` is clamped the same way groupDepth() is, so a caller that
-   *  builds its own depth (e.g. cover-line or tie-ring drawing, which
-   *  don't go through groupDepth) still gets a safe, non-inverted ring. */
   function insetShapeForGroup(outline, depth) {
-    const safeDepth = Math.min(depth, maxSafeDepth(outline));
+    const clamped = Math.min(depth, maxSafeDepth(outline));
     if (outline.isCircle) {
-      const r = Math.max(0, outline.circle.r - safeDepth);
+      const r = Math.max(0, outline.circle.r - clamped);
       return { isCircle: true, circle: { cx: outline.circle.cx, cy: outline.circle.cy, r } };
     }
-    return { isCircle: false, vertices: offsetPolygon(outline.vertices, safeDepth) };
+    return { isCircle: false, vertices: offsetPolygon(outline.vertices, clamped) };
+  }
+
+  function zoneShapeVertices(shape) {
+    if (shape.isCircle) {
+      const { cx, cy, r } = shape.circle;
+      return regularPolygon(r, CIRCLE_APPROX_SIDES, cx, cy);
+    }
+    return shape.vertices;
   }
 
   function nearestPointOnSegment(p, a, b) {
@@ -444,8 +267,6 @@
     return { point: proj, dist: dist(p, proj) };
   }
 
-  /** Closest point on a closed polygon's boundary to an arbitrary point —
-   *  used to snap a dragged bar back onto its group's rebar ring. */
   function nearestPointOnPolygon(p, vertices) {
     const n = vertices.length;
     let best = null;
@@ -462,15 +283,12 @@
     return { x: cx + (dx / len) * r, y: cy + (dy / len) * r };
   }
 
-  /** Snap an arbitrary point onto a group's inset ring — polygon or circle. */
   function snapToRing(point, insetShape) {
     return insetShape.isCircle
       ? nearestPointOnCircle(point, insetShape.circle.cx, insetShape.circle.cy, insetShape.circle.r)
       : nearestPointOnPolygon(point, insetShape.vertices);
   }
 
-  /** Polygon area via the shoelace formula (always positive, winding-
-   *  order independent). Used for gross cross-sectional area. */
   function polygonArea(vertices) {
     let sum = 0;
     const n = vertices.length;
@@ -481,41 +299,161 @@
     return Math.abs(sum) / 2;
   }
 
-  /** Gross cross-sectional area in mm² — exact circle area for round
-   *  columns (not the 48-gon approximation used for placement math). */
   function grossAreaMm2(column) {
     const outline = buildOutline(column);
     return outline.isCircle ? Math.PI * outline.circle.r * outline.circle.r : polygonArea(outline.vertices);
   }
 
-  /** One group's *effective* positions: its baked manual override if
-   *  present and still the right length, otherwise Phase 4's automatic
-   *  layout. This is the single place that decision is made — the
-   *  drawing (ui/canvas.js) and the calculation engine (models/calc.js)
-   *  both call this, so a hand-dragged bar is reflected in both. */
+  function placeGroupBars(outerVertices, edgeMap, group, depth) {
+    const n = outerVertices.length;
+    const inset = offsetPolygon(outerVertices, depth);
+    const count = Math.max(1, Number(group.count) || 1);
+    const positions = [];
+    const mode = group.placementMode || group.placement;
+
+    if (mode === 'corners' || group.placement === 'corner') {
+      const useCount = Math.min(count, n);
+      for (let i = 0; i < useCount; i++) positions.push(inset[i]);
+      if (count > n) positions.push(...evenlyAroundPerimeter(outerVertices, inset, count - n, 0.5));
+    } else if (mode === 'face-distributed' || group.placement === 'top' || group.placement === 'bottom' || group.placement === 'left-face' || group.placement === 'right-face') {
+      const faces = Array.isArray(group.faces) && group.faces.length
+        ? group.faces
+        : [group.placement === 'left-face' ? 'left' : group.placement === 'right-face' ? 'right' : group.placement];
+      const validFaces = faces.filter((face) => edgeMap[face] !== null && edgeMap[face] !== undefined);
+      if (!validFaces.length) {
+        positions.push(...evenlyAroundPerimeter(outerVertices, inset, count, 0.5));
+      } else {
+        const orderedFaces = [];
+        for (let i = 0; i < count; i++) orderedFaces.push(validFaces[i % validFaces.length]);
+        const grouped = {};
+        orderedFaces.forEach((face) => { grouped[face] = (grouped[face] || 0) + 1; });
+        validFaces.forEach((face) => {
+          const take = grouped[face] || 0;
+          if (!take) return;
+          const edgeIdx = edgeMap[face];
+          const a = inset[edgeIdx], b = inset[(edgeIdx + 1) % n];
+          const margin = 0.14;
+          for (let i = 0; i < take; i++) {
+            const t = take === 1 ? 0.5 : margin + (i / (take - 1)) * (1 - 2 * margin);
+            positions.push(lerp(a, b, t));
+          }
+        });
+      }
+    } else {
+      positions.push(...evenlyAroundPerimeter(outerVertices, inset, count, 0.5));
+    }
+    return positions;
+  }
+
+  function evenlyAroundPerimeter(outer, inset, count, phase) {
+    const n = outer.length;
+    const edgeLens = [];
+    for (let i = 0; i < n; i++) edgeLens.push(dist(outer[i], outer[(i + 1) % n]));
+    const total = edgeLens.reduce((a, b) => a + b, 0);
+
+    const points = [];
+    for (let k = 0; k < count; k++) {
+      const targetLen = ((k + phase) / count) * total;
+      let acc = 0, edgeIdx = 0, localT = 0;
+      for (let i = 0; i < n; i++) {
+        if (acc + edgeLens[i] >= targetLen) { edgeIdx = i; localT = (targetLen - acc) / (edgeLens[i] || 1); break; }
+        acc += edgeLens[i];
+        edgeIdx = i;
+        localT = 1;
+      }
+      const a = inset[edgeIdx], b = inset[(edgeIdx + 1) % n];
+      points.push(lerp(a, b, localT));
+    }
+    return points;
+  }
+
+  function resolveBarLayout(column) {
+    const ColumnModel = global.App.ColumnModel;
+    if (ColumnModel && ColumnModel.normalizeBars) ColumnModel.normalizeBars(column);
+    const outline = buildOutline(column);
+    const edgeMap = classifyEdges(outline.vertices);
+
+    const zoneIds = Array.from(new Set((column.bars || []).map((group) => group.layoutZone || 'outer-perimeter')));
+    const zones = zoneIds.map((zoneId) => {
+      const depth = zoneDepthForLabel(outline, zoneId);
+      const shape = insetShapeForGroup(outline, depth);
+      return {
+        id: zoneId,
+        type: zoneId === 'outer-perimeter' ? 'perimeter-ring' : 'inner-ring',
+        depth,
+        shape,
+        outlineVertices: zoneShapeVertices(shape),
+      };
+    });
+    const zoneMap = {};
+    zones.forEach((zone) => { zoneMap[zone.id] = zone; });
+
+    const bars = [];
+    column.bars.forEach((group, groupIndex) => {
+      const zone = zoneMap[group.layoutZone || 'outer-perimeter'] || zoneMap['outer-perimeter'];
+      const placementVertices = zone.outlineVertices;
+      const placementEdges = classifyEdges(placementVertices);
+      const depth = (group.layoutZone || 'outer-perimeter') === 'outer-perimeter' ? groupDepth(column, group) : 0;
+      const positions = placeGroupBars(placementVertices, placementEdges, group, depth);
+      positions.forEach((pos, i) => {
+        bars.push({
+          groupId: group.id,
+          groupIndex,
+          markNumber: groupIndex + 1,
+          diameter: group.diameter,
+          placement: group.placement,
+          placementMode: group.placementMode || group.placement,
+          role: group.role,
+          layoutZone: group.layoutZone || 'outer-perimeter',
+          x: pos.x,
+          y: pos.y,
+          indexInGroup: i,
+          countInGroup: positions.length,
+        });
+      });
+    });
+
+    recomputeSpacing(bars);
+    return { outline, edgeMap, zones, bars };
+  }
+
+  function placeAllBars(column) {
+    const { outline, edgeMap, bars } = resolveBarLayout(column);
+    return { outline, edgeMap, bars };
+  }
+
+  function recomputeSpacing(bars) {
+    const byGroup = {};
+    bars.forEach((b) => { (byGroup[b.groupId] = byGroup[b.groupId] || []).push(b); });
+    Object.values(byGroup).forEach((groupBars) => {
+      groupBars.sort((a, b) => a.indexInGroup - b.indexInGroup);
+      groupBars.forEach((b, i) => {
+        const nextB = groupBars[i + 1];
+        b.spacingToNext = nextB ? Math.round(dist(b, nextB)) : null;
+      });
+    });
+  }
+
   function groupPositions(column, outline, edgeMap, group) {
     if (group.manualPositions && group.manualPositions.length === group.count) {
       return group.manualPositions.map((p) => ({ x: p.x, y: p.y }));
     }
-    const depth = groupDepth(column, group);
-    return placeGroupBars(outline.vertices, edgeMap, group, depth);
+    const zoneId = group.layoutZone || 'outer-perimeter';
+    const zoneDepth = zoneDepthForLabel(outline, zoneId);
+    const zoneShape = insetShapeForGroup(outline, zoneDepth);
+    const zoneVertices = zoneShapeVertices(zoneShape);
+    const depth = zoneId === 'outer-perimeter' ? groupDepth(column, group) : 0;
+    return placeGroupBars(zoneVertices, classifyEdges(zoneVertices), group, depth);
   }
 
-  /** Like placeAllBars(), but every group's positions pass through
-   *  groupPositions() first, so hand-placed bars (Phase 5) show up
-   *  exactly where they were left instead of at their auto position. */
-  /** Resolves a cross-tie anchor {groupId, indexInGroup} against an
-   *  already-resolved bars list (from resolveBars) to that bar's actual
-   *  (x,y). Returns null if the anchor no longer matches any bar — e.g.
-   *  the group was deleted or its bar count shrank below indexInGroup —
-   *  so callers (tie weight, drawing) can skip it gracefully instead of
-   *  crashing on a stale reference. */
   function resolveTieAnchor(bars, anchor) {
     if (!anchor) return null;
     return bars.find((b) => b.groupId === anchor.groupId && b.indexInGroup === anchor.indexInGroup) || null;
   }
 
   function resolveBars(column) {
+    const ColumnModel = global.App.ColumnModel;
+    if (ColumnModel && ColumnModel.normalizeBars) ColumnModel.normalizeBars(column);
     const outline = buildOutline(column);
     const edgeMap = classifyEdges(outline.vertices);
     const bars = [];
@@ -523,9 +461,18 @@
       const positions = groupPositions(column, outline, edgeMap, group);
       positions.forEach((pos, i) => {
         bars.push({
-          groupId: group.id, groupIndex, markNumber: groupIndex + 1,
-          diameter: group.diameter, placement: group.placement,
-          x: pos.x, y: pos.y, indexInGroup: i, countInGroup: positions.length,
+          groupId: group.id,
+          groupIndex,
+          markNumber: groupIndex + 1,
+          diameter: group.diameter,
+          placement: group.placement,
+          placementMode: group.placementMode || group.placement,
+          role: group.role,
+          layoutZone: group.layoutZone || 'outer-perimeter',
+          x: pos.x,
+          y: pos.y,
+          indexInGroup: i,
+          countInGroup: positions.length,
           manual: !!(group.manualPositions && group.manualPositions.length === group.count),
         });
       });
@@ -534,13 +481,116 @@
     return { outline, edgeMap, bars };
   }
 
+  function pickHookEdgeIndex(vertices) {
+    const n = vertices.length;
+    let bestIdx = 0, bestLen = -1;
+    for (let i = 0; i < n; i++) {
+      const len = dist(vertices[i], vertices[(i + 1) % n]);
+      if (len > bestLen) { bestLen = len; bestIdx = i; }
+    }
+    return bestIdx;
+  }
+
+  function hookGeometry(basePt, along, outwardRef, angleDeg, hookExtension, kinkFraction) {
+    const outward = outwardRef ? vecNorm(vecSub(basePt, outwardRef)) : { x: -along.y, y: along.x };
+    const rad = ((180 - angleDeg) * Math.PI) / 180;
+    const kick = {
+      x: along.x * Math.cos(rad) - outward.x * Math.sin(rad),
+      y: along.y * Math.cos(rad) - outward.y * Math.sin(rad),
+    };
+    const kinkPoint = vecAdd(basePt, vecScale(along, hookExtension * kinkFraction));
+    const tip = vecAdd(kinkPoint, vecScale(vecNorm(kick), hookExtension));
+    return { base: basePt, kinkPoint, tip, angle: angleDeg, extension: hookExtension };
+  }
+
+  function resolveTieGeometry(column, tie, resolvedBars) {
+    const DevLap = global.App.DevLap;
+    const hookLen = (diaMm, angleDeg) => (DevLap ? DevLap.hookLength(diaMm, angleDeg) : (angleDeg === 135 ? 10 : 8) * diaMm);
+
+    const outline = buildOutline(column);
+    const cover = column.geometry.clearCover || 40;
+    const legDia = tie.diameter || 8;
+    const hookAngleA = tie.hookA != null ? tie.hookA : (tie.hook || 135);
+    const hookAngleB = tie.hookB != null ? tie.hookB : (tie.role === 'cross' ? (hookAngleA === 135 ? 90 : hookAngleA) : hookAngleA);
+
+    if (tie.role === 'main') {
+      let main;
+      if (outline.isCircle) {
+        const { cx, cy, r } = outline.circle;
+        const ringR = Math.max(0, r - cover - legDia / 2);
+        const hookBase = { x: cx, y: cy - ringR };
+        const hook = hookGeometry(hookBase, vecNorm({ x: 1.6, y: -0.6 }), null, hookAngleA, hookLen(legDia, hookAngleA), 0);
+        main = { isCircle: true, shape: tie.shape, circle: { cx, cy, r: ringR }, hook };
+      } else {
+        const levelDepth = zoneDepthForLabel(outline, tie.ringLevel === 'inner-1' ? 'inner-ring-1' : tie.ringLevel === 'inner-2' ? 'inner-ring-2' : 'outer-perimeter');
+        const ringVertices = offsetPolygon(outline.vertices, safeDepth(outline, cover + legDia / 2 + levelDepth));
+        const centroid = polygonCentroid(ringVertices);
+        const edgeIndex = pickHookEdgeIndex(ringVertices);
+        const a = ringVertices[edgeIndex], b = ringVertices[(edgeIndex + 1) % ringVertices.length];
+        const mid = lerp(a, b, 0.5);
+        const edgeDir = vecNorm(vecSub(b, a));
+        const hook = hookGeometry(mid, edgeDir, centroid, hookAngleA, hookLen(legDia, hookAngleA), 0.7);
+        hook.edgeIndex = edgeIndex;
+        main = { isCircle: false, shape: tie.shape, ringVertices, perimeter: perimeter(ringVertices), hook };
+      }
+      return { tieId: tie.id, role: 'main', family: tie.family, diameter: legDia, hookAngleA, hookAngleB, ringLevel: tie.ringLevel, levelPattern: tie.levelPattern, main };
+    }
+
+    const bars = resolvedBars || resolveBars(column).bars;
+    const barA = resolveTieAnchor(bars, tie.anchorA);
+    const barB = resolveTieAnchor(bars, tie.anchorB);
+    if (!barA || !barB) {
+      return { tieId: tie.id, role: 'cross', family: tie.family, diameter: legDia, hookAngleA, hookAngleB, ringLevel: tie.ringLevel, levelPattern: tie.levelPattern, resolved: false, pointA: null, pointB: null, hookA: null, hookB: null };
+    }
+    const pointA = { x: barA.x, y: barA.y };
+    const pointB = { x: barB.x, y: barB.y };
+    const dir = vecNorm(vecSub(pointB, pointA));
+    const hookA = hookGeometry(pointA, dir, null, hookAngleA, hookLen(legDia, hookAngleA), 0);
+    const hookB = hookGeometry(pointB, vecScale(dir, -1), null, hookAngleB, hookLen(legDia, hookAngleB), 0);
+    return { tieId: tie.id, role: 'cross', family: tie.family, diameter: legDia, hookAngleA, hookAngleB, ringLevel: tie.ringLevel, levelPattern: tie.levelPattern, resolved: true, pointA, pointB, hookA, hookB };
+  }
+
+  function validateBarRestraint(column, resolvedBars, tieGeometries) {
+    const ties = Array.isArray(column.ties) ? column.ties : [];
+    const bars = resolvedBars || resolveBars(column).bars;
+    if (!tieGeometries) tieGeometries = ties.map((tie) => resolveTieGeometry(column, tie, bars));
+    const rows = bars.map((bar) => ({
+      barKey: `${bar.groupId}:${bar.indexInGroup}`,
+      groupId: bar.groupId,
+      indexInGroup: bar.indexInGroup,
+      role: bar.role,
+      layoutZone: bar.layoutZone,
+      restrainedBy: [],
+    }));
+    const byKey = {};
+    rows.forEach((row) => { byKey[row.barKey] = row; });
+
+    ties.forEach((tie) => {
+      if (tie.role === 'main') {
+        const targetZone = tie.ringLevel === 'inner-1' ? 'inner-ring-1' : tie.ringLevel === 'inner-2' ? 'inner-ring-2' : 'outer-perimeter';
+        rows.forEach((row) => {
+          if (row.layoutZone === targetZone) row.restrainedBy.push(tie.id);
+        });
+      } else if (tie.role === 'cross') {
+        [tie.anchorA, tie.anchorB].forEach((anchor) => {
+          if (!anchor) return;
+          const row = byKey[`${anchor.groupId}:${anchor.indexInGroup}`];
+          if (row) row.restrainedBy.push(tie.id);
+        });
+      }
+    });
+
+    const finalRows = rows.map((row) => Object.assign(row, { restrained: row.restrainedBy.length > 0 }));
+    return { rows: finalRows, unrestrained: finalRows.filter((row) => !row.restrained) };
+  }
+
   global.App = global.App || {};
   global.App.Geometry = {
     buildOutline, offsetPolygon, classifyEdges, polygonCentroid, perimeter,
-    placeAllBars, placeGroupBars, recomputeSpacing, mainTieDiameter, groupDepth, groupDepthInfo,
+    resolveBarLayout, placeAllBars, placeGroupBars, recomputeSpacing, mainTieDiameter, groupDepth, groupDepthInfo,
     maxSafeDepth, safeDepth, insetShapeForGroup, nearestPointOnPolygon,
     nearestPointOnCircle, snapToRing, polygonArea, grossAreaMm2,
-    groupPositions, resolveBars, resolveTieAnchor,
+    groupPositions, resolveBars, resolveTieAnchor, resolveTieGeometry, validateBarRestraint,
     isValidSimplePolygon, segmentsIntersect,
     dist,
   };

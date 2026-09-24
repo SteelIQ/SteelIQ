@@ -34,6 +34,7 @@
   const state = global.App.state;
   const bus = global.App.bus;
   const Geometry = global.App.Geometry;
+  const Calc = global.App.Calc;
 
   let renderer, scene, camera, controls, columnGroup;
   let hostEl, emptyEl, emptyTextEl;
@@ -221,43 +222,38 @@
     return group;
   }
 
-  /** Y-levels (mm from the base) one tie config actually lands on:
-   *  spacingEnd inside each endZoneLength, spacingMiddle everywhere else
-   *  — the same three-zone schedule the BBS workspace assumes. Sampled
-   *  down to a sane cap so a tall column with tight spacing doesn't spawn
-   *  thousands of meshes. */
-  function tieLevels(height, cfg) {
-    const spacingEnd = Math.max(20, cfg.spacingEnd || 100);
-    const spacingMiddle = Math.max(20, cfg.spacingMiddle || 150);
-    const endZone = Math.min(cfg.endZoneLength || 0, height / 2);
-
-    const set = new Set([0, Math.round(height)]);
-    for (let y = 0; y <= endZone; y += spacingEnd) set.add(Math.round(y));
-    for (let y = 0; y <= endZone; y += spacingEnd) set.add(Math.round(height - y));
-    for (let y = endZone; y <= height - endZone; y += spacingMiddle) set.add(Math.round(y));
-
-    const levels = Array.from(set).sort((a, b) => a - b);
-    const MAX_TIES = 80;
-    if (levels.length <= MAX_TIES) return levels;
-    const step = levels.length / MAX_TIES;
+  /** Caps how many tie-instance meshes actually get built — a tall
+   *  column with tight spacing can have hundreds of real tieInstances()
+   *  entries; sampling down to a sane count keeps the 3D view responsive
+   *  without lying about spacing (this only thins out the DRAWING, not
+   *  any calculation — BBS/checks still use the real, unsampled count). */
+  function sampleElevations(elevations, max) {
+    if (elevations.length <= max) return elevations;
+    const step = elevations.length / max;
     const sampled = [];
-    for (let i = 0; i < MAX_TIES; i++) sampled.push(levels[Math.floor(i * step)]);
+    for (let i = 0; i < max; i++) sampled.push(elevations[Math.floor(i * step)]);
     return sampled;
   }
 
   /** One closed (or open, for a cross-tie) loop of small cylinder segments
-   *  between consecutive `points` (plan {x,y} mm), at height `y`. */
-  function buildTieLoop(THREE, points, tieDia, y, center, closed) {
+   *  between consecutive `points` (plan {x,y} mm), at height `y`, plus
+   *  real hook segments at each free end if `hooks` is supplied — the
+   *  exact same base/kinkPoint/tip mm coordinates
+   *  Geometry.resolveTieGeometry() gives the 2D cross-section drawing, so
+   *  a hook drawn here is provably the same hook shown there, not a
+   *  separate 3D-only approximation. A closed main hoop has no free ends
+   *  (its single hook sits mid-edge, not at a loop terminus), so `hooks`
+   *  is only ever passed for a cross-tie's two real ends. */
+  function buildTieLoop(THREE, points, tieDia, y, center, closed, hooks) {
     const group = new THREE.Group();
     const mat = new THREE.MeshStandardMaterial({ color: 0x565b64, roughness: 0.45, metalness: 0.65 });
     const r = Math.max(2, tieDia / 2);
-    const n = closed ? points.length : points.length - 1;
-    for (let i = 0; i < n; i++) {
-      const a = points[i], b = points[(i + 1) % points.length];
-      const ax = a.x - center.x, az = a.y - center.y;
-      const bx = b.x - center.x, bz = b.y - center.y;
+
+    function addSegment(p1, p2) {
+      const ax = p1.x - center.x, az = p1.y - center.y;
+      const bx = p2.x - center.x, bz = p2.y - center.y;
       const len = Math.hypot(bx - ax, bz - az);
-      if (len < 1) continue;
+      if (len < 1) return;
       const geo = new THREE.CylinderGeometry(r, r, len, 8);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set((ax + bx) / 2, y, (az + bz) / 2);
@@ -266,43 +262,56 @@
       mesh.castShadow = true;
       group.add(mesh);
     }
+
+    const n = closed ? points.length : points.length - 1;
+    for (let i = 0; i < n; i++) addSegment(points[i], points[(i + 1) % points.length]);
+
+    (hooks || []).forEach((hook) => {
+      if (!hook) return;
+      addSegment(hook.base, hook.kinkPoint);
+      addSegment(hook.kinkPoint, hook.tip);
+    });
+
     return group;
   }
 
-  function buildTies(column, outline, center, height) {
+  function buildTies(column, center) {
     const THREE = global.THREE;
     const group = new THREE.Group();
     group.name = '__ties';
     global.App.ColumnModel.normalizeTies(column); // defensive, per column.js's own contract
     if (!column.ties || !column.ties.length) return group;
 
-    const cover = column.geometry.clearCover || 40;
-    const resolved = Geometry.resolveBars(column);
+    const { bars } = Geometry.resolveBars(column);
 
-    column.ties.forEach((cfg) => {
-      const inset = Geometry.insetShapeForGroup(outline, cover + cfg.diameter / 2);
-      const ring = inset.isCircle
-        ? Array.from({ length: 48 }, (_, i) => {
-            const a = (i / 48) * Math.PI * 2;
-            return { x: inset.circle.cx + Math.cos(a) * inset.circle.r, y: inset.circle.cy + Math.sin(a) * inset.circle.r };
-          })
-        : inset.vertices;
+    column.ties.forEach((tie) => {
+      // Real elevations from Calc.tieInstances() — the SAME function the
+      // BBS "Nos" count and any future elevation view read. Was a
+      // hand-rolled zone-walk duplicated in this file (tieLevels(), now
+      // removed) that could silently disagree with the real count; now
+      // there is exactly one place "how many, and where" is answered.
+      const elevations = sampleElevations(Calc.tieInstances(column, tie).map((inst) => inst.elevation), 80);
+      // Real ring/path/hook geometry from Geometry.resolveTieGeometry()
+      // — the SAME function the 2D cross-section drawing reads. Was a
+      // separate insetShapeForGroup() call in this file before; now the
+      // 2D drawing and this 3D view are provably looking at the same tie.
+      const geo = Geometry.resolveTieGeometry(column, tie, bars);
 
-      const levels = tieLevels(height, cfg);
-      levels.forEach((y) => {
-        (cfg.legs || []).forEach((leg) => {
-          if (leg.role === 'main') {
-            group.add(buildTieLoop(THREE, ring, cfg.diameter, y, center, true));
-          } else if (leg.role === 'cross') {
-            const anchors = leg.anchors || [leg.anchorA, leg.anchorB].filter(Boolean);
-            if (anchors.length === 2) {
-              const a = Geometry.resolveTieAnchor(resolved.bars, anchors[0]);
-              const b = Geometry.resolveTieAnchor(resolved.bars, anchors[1]);
-              if (a && b) group.add(buildTieLoop(THREE, [a, b], cfg.diameter, y, center, false));
-            }
-          }
+      if (tie.role === 'main' && geo.main) {
+        const ring = geo.main.isCircle
+          ? Array.from({ length: 48 }, (_, i) => {
+              const a = (i / 48) * Math.PI * 2;
+              return { x: geo.main.circle.cx + Math.cos(a) * geo.main.circle.r, y: geo.main.circle.cy + Math.sin(a) * geo.main.circle.r };
+            })
+          : geo.main.ringVertices;
+        elevations.forEach((y) => {
+          group.add(buildTieLoop(THREE, ring, tie.diameter, y, center, true, [geo.main.hook]));
         });
-      });
+      } else if (tie.role === 'cross' && geo.resolved) {
+        elevations.forEach((y) => {
+          group.add(buildTieLoop(THREE, [geo.pointA, geo.pointB], tie.diameter, y, center, false, [geo.hookA, geo.hookB]));
+        });
+      }
     });
     return group;
   }
@@ -383,7 +392,7 @@
     clearColumnGroup();
     columnGroup.add(buildConcrete(column, outline, center, height));
     columnGroup.add(buildBars(column, center, height));
-    columnGroup.add(buildTies(column, outline, center, height));
+    columnGroup.add(buildTies(column, center));
     updateVisibility();
     frameCamera(height, outline);
   }

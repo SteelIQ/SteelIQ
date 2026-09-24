@@ -56,7 +56,7 @@
 
   let scale = 1, panX = 60, panY = 40;
   let selectedBarKey = null;
-  let crossTiePick = null; // { colId, configId, anchorA: {groupId, indexInGroup} | null } while "+ Cross-Tie" pick mode is active
+  let crossTiePick = null; // { colId, anchorA: {groupId, indexInGroup} | null } while "+ Cross-Tie" pick mode is active
   let dragState = null;
   let drawState = null; // { colId, points: [{x,y}] } while drawing/redrawing a custom outline
   let lastContentHeightPx = 0; // bottom of the currently-drawn column, in local (unscaled) px — used to anchor the grid origin
@@ -331,48 +331,6 @@
 
     const drawBtn = document.getElementById('pt-draw-outline');
     if (drawBtn) drawBtn.style.display = col.type === 'custom' ? '' : 'none';
-    renderCrossTieConfigSelector(col);
-  }
-
-  /** Populates the "Add to: [Configuration N]" dropdown that decides which
-   *  tie configuration a canvas-picked cross-tie is added to. Hidden when
-   *  there's only one configuration — nothing to choose, and it matches
-   *  this dock's existing pattern of only surfacing controls that are
-   *  currently meaningful (see pt-draw-outline above). Kept in sync with
-   *  the Properties panel: both are just different entry points onto the
-   *  same col.ties array, so whichever configuration is picked here is
-   *  exactly where the Properties panel will show the new cross-tie. */
-  function renderCrossTieConfigSelector(col) {
-    const row = document.getElementById('pt-crosstie-target-row');
-    const select = document.getElementById('pt-crosstie-target-config');
-    if (!row || !select) return;
-    global.App.ColumnModel.normalizeTies(col);
-    if (col.ties.length <= 1) { row.style.display = 'none'; return; }
-    row.style.display = '';
-    const prevValue = select.value;
-    select.innerHTML = col.ties.map((cfg, i) => {
-      const hasMain = (cfg.legs || []).some((l) => l.role === 'main');
-      const label = `Configuration ${i + 1}${hasMain ? '' : ' (cross-ties only)'}`;
-      return `<option value="${cfg.id}">${label}</option>`;
-    }).join('');
-    // Preserve the user's choice across re-renders (e.g. after adding a
-    // cross-tie) as long as that configuration still exists; otherwise
-    // fall back to the first one.
-    select.value = col.ties.some((c) => c.id === prevValue) ? prevValue : col.ties[0].id;
-  }
-
-  /** The tie configuration a canvas-picked cross-tie should be added to
-   *  right now: whatever the dock's selector is set to, falling back to
-   *  the first configuration if the selector isn't present/visible
-   *  (single-configuration columns, or before first render). */
-  function crossTieTargetConfig(col) {
-    global.App.ColumnModel.normalizeTies(col);
-    const select = document.getElementById('pt-crosstie-target-config');
-    if (select && select.value) {
-      const match = col.ties.find((c) => c.id === select.value);
-      if (match) return match;
-    }
-    return col.ties[0];
   }
 
   // ------------------------------------------------------------- bar drag
@@ -473,13 +431,13 @@
 
   // ------------------------------------------------------- cross-tie picking
 
-  /** "+ Cross-Tie" mode: click one bar, then a second, to add a cross-tie
-   *  leg between them (a straight tie restraining an internal bar the
-   *  main hoop's corners don't reach — IS 456 Cl. 26.5.3.2(c)). Added to
-   *  whichever configuration is selected in the dock's "Add to:" dropdown
-   *  (defaults to, and is the only option for, Configuration 1) — the
-   *  target is captured once when pick mode starts, so switching the
-   *  dropdown mid-pick can't retarget a click already in progress. */
+  /** "+ Cross-Tie" mode: click one bar, then a second, to add a new,
+   *  fully self-contained cross-tie between them (a straight tie
+   *  restraining an internal bar the main hoop's corners don't reach —
+   *  IS 456 Cl. 26.5.3.2(c)). Seeded from the main hoop's diameter/hook/
+   *  spacing so it repeats at the same elevations by default, but it's
+   *  pushed onto column.ties as its own tie — independently editable in
+   *  the Properties panel afterward, not locked to a shared config. */
   function handleCrossTiePickClick(col, anchor) {
     if (!crossTiePick.anchorA) {
       crossTiePick.anchorA = anchor;
@@ -493,13 +451,26 @@
       return;
     }
     global.App.ColumnModel.normalizeTies(col);
-    const config = col.ties.find((c) => c.id === crossTiePick.configId) || col.ties[0];
-    const duplicate = (config.legs || []).some((leg) => leg.role === 'cross'
-      && ((sameAnchor(leg.anchorA, a) && sameAnchor(leg.anchorB, b)) || (sameAnchor(leg.anchorA, b) && sameAnchor(leg.anchorB, a))));
+    const duplicate = col.ties.some((t) => t.role === 'cross'
+      && ((sameAnchor(t.anchorA, a) && sameAnchor(t.anchorB, b)) || (sameAnchor(t.anchorA, b) && sameAnchor(t.anchorB, a))));
     if (duplicate) {
       global.App.Toast.show('A cross-tie already connects these two bars.', { danger: true });
     } else {
-      config.legs.push({ id: global.App.ColumnModel.nextId(), role: 'cross', anchorA: a, anchorB: b });
+      // Seeded from the main hoop's diameter/hook/spacing (so it repeats
+      // at the same elevations by default) — but it's a fully independent
+      // tie the user can immediately re-diameter/re-space in the
+      // Properties panel, unlike the old shared-configuration model.
+      const mainTie = col.ties.find((t) => t.role === 'main');
+      const seed = mainTie
+        ? { diameter: mainTie.diameter, hook: mainTie.hook, spacingMiddle: mainTie.spacingMiddle, spacingEnd: mainTie.spacingEnd, endZoneLength: mainTie.endZoneLength }
+        : {};
+      col.ties.push(global.App.ColumnModel.defaultTie(col.type, Object.assign({
+        role: 'cross',
+        family: 'cross-tie',
+        ringLevel: 'cross',
+        anchorA: a,
+        anchorB: b,
+      }, seed)));
       state.updateColumn(col.id, { ties: col.ties });
       global.App.Toast.show('Cross-tie added');
     }
@@ -516,7 +487,7 @@
       crossTiePick = null;
       global.App.Toast.show('Cross-tie picking cancelled');
     } else {
-      crossTiePick = { colId: col.id, anchorA: null, configId: crossTieTargetConfig(col).id };
+      crossTiePick = { colId: col.id, anchorA: null };
       global.App.Toast.show('Click the first bar for a new cross-tie');
     }
     updateCrossTieButtonState();

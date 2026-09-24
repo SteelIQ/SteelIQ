@@ -63,15 +63,30 @@
 
   /** Extra length a hook adds beyond the bend point — commonly used BBS
    *  practice values (bend arc + minimum straight extension), not a
-   *  precise IS 2502 bend-radius derivation. */
+   *  precise IS 2502 bend-radius derivation. Floored at 75mm: the
+   *  post-2016-amendment reading of IS 13920's hook requirement is a
+   *  "10-dia extension, but not less than 75mm" (one source instead cites
+   *  6d/65mm minimum — secondary sources disagree by ~15% here, so this
+   *  floor is disclosed as practice, not a single authoritative number).
+   *  Only affects small ties at 90°; every 135°/180° hook at ≥8mm (this
+   *  app's minimum tie diameter) and every 90° hook at ≥10mm already
+   *  clears 75mm on the formula alone.
+   *  180° (a full U-hook, sometimes used at cross-tie ends) extends the
+   *  same 90°→8d, 135°→10d progression to 12d — consistent with the
+   *  existing pattern, not a separately-sourced code value. */
   function hookLength(diaMm, angleDeg) {
-    return (angleDeg === 135 ? 10 : 8) * diaMm;
+    const perDia = angleDeg === 180 ? 12 : (angleDeg === 135 ? 10 : 8);
+    return Math.max(75, perDia * diaMm);
   }
 
   /** Shortening at a single bend due to the neutral-axis shift —
-   *  standard BBS deduction-per-bend table. */
+   *  standard BBS deduction-per-bend table: 1d/2d/3d/4d for 45°/90°/
+   *  135°/180° respectively (IS 2502 practice, cross-checked against
+   *  multiple BBS references — some cite 3d instead of 2d for 90° on
+   *  TMT/HYSD bars specifically; 2d is the more commonly tabulated
+   *  general value and what this app has used since Phase 7). */
   function bendDeduction(diaMm, angleDeg) {
-    const table = { 45: 1, 90: 2, 135: 3 };
+    const table = { 45: 1, 90: 2, 135: 3, 180: 4 };
     return (table[angleDeg] || 2) * diaMm;
   }
 

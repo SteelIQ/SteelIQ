@@ -31,14 +31,21 @@
  * corners with a drawn hook tail, hook-style cross-tie ends, a full
  * per-gap bar-spacing dimension chain, and a cover leader — all built
  * from data this module already had (or that Geometry/SectionProperties
- * already compute). NONE of this assumes a tie "path"/hook-side data
- * model yet — that's deliberately deferred (see column.js's tie
- * schema notes) until the custom-tie authoring tool lands. Every hook
- * drawn here is a generic, visually-plausible hook at a fixed corner —
- * not yet tied to a real per-instance hookSide/hookCorner field. When
- * that field exists, swap the two `pickHookCorner()` /
- * `crossTieHookSign()` heuristics below for real data with no other
- * changes needed elsewhere in this file.
+ * already compute).
+ *
+ * TIE GEOMETRY (later revision): every hook/ring/path number drawn below
+ * — main hoop ring vertices, hook base/kink/tip, cross-tie path and both
+ * hook ends — comes from Geometry.resolveTieGeometry(col, config, bars),
+ * NOT from math computed in this file. This view only converts those
+ * real-mm points to px and draws them (drawHookPath below is the entire
+ * "drawing" side of a hook). Hook lengths are DevLap.hookLength() — the
+ * exact number BBS uses — so a drawn hook and its BBS row can never
+ * silently disagree. What's still a rule-of-thumb rather than stored
+ * per-instance data is WHICH edge/direction a hook sits on (longest edge
+ * for a main hoop, alternating 135°/90° between a cross-tie's two ends)
+ * — a real, documented placement rule, just not yet overridable per tie
+ * instance. That's Phase 12+ (a dedicated tie editor) in the project's
+ * roadmap, not a gap in this file.
  */
 (function (global) {
   'use strict';
@@ -116,46 +123,20 @@
     return d + 'Z';
   }
 
-  /** Pick which edge gets the drawn hook tail: the longest edge, so the
-   *  hook sits on a real, visually stable face rather than an arbitrary
-   *  short one. Placeholder heuristic — swap for a real hookCorner field
-   *  once the tie-authoring schema lands (see file header). */
-  function pickHookEdgeIndex(verticesMm) {
-    const n = verticesMm.length;
-    let bestIdx = 0, bestLen = -1;
-    for (let i = 0; i < n; i++) {
-      const a = verticesMm[i], b = verticesMm[(i + 1) % n];
-      const len = Math.hypot(b.x - a.x, b.y - a.y);
-      if (len > bestLen) { bestLen = len; bestIdx = i; }
-    }
-    return bestIdx;
-  }
-
-  /** Short bent hook tail at the MIDPOINT of a ring edge (deliberately not
-   *  a corner — corners are already busy with bar-mark leaders/badges, and
-   *  real detailing usually laps a tie's free ends away from a corner
-   *  anyway, not through it). A small kink along the edge, then a kick
-   *  outward (away from the section centroid) at the given hook angle.
-   *  Drawn ON TOP of the closed ring (so the ring stays a simple closed
-   *  path) — a purely additive visual cue, matching the "generic hook
-   *  glyph" note in the file header rather than a literal open/closed
-   *  polygon edit. */
-  function addTieHookAtEdgeMid(group, verticesPx, edgeIdx, hookAngleDeg, tailLenPx, strokeAttrs, centroidPx) {
-    const n = verticesPx.length;
-    const a = verticesPx[edgeIdx];
-    const b = verticesPx[(edgeIdx + 1) % n];
-    const mid = vscale(vadd(a, b), 0.5);
-    const edgeDir = vnorm(vsub(b, a));
-    const outward = vnorm(vsub(mid, centroidPx));
-    const rad = ((180 - hookAngleDeg) * Math.PI) / 180;
-    const kick = {
-      x: edgeDir.x * Math.cos(rad) - outward.x * Math.sin(rad),
-      y: edgeDir.y * Math.cos(rad) - outward.y * Math.sin(rad),
-    };
-    const start = vadd(mid, vscale(edgeDir, tailLenPx * 0.7));
-    const tip = vadd(start, vscale(vnorm(kick), tailLenPx));
+  /** Draws one hook's base→kink→tip path (all real mm from
+   *  Geometry.resolveTieGeometry, scaled to px here). Pure drawing — no
+   *  geometry math lives in this file anymore; that's the whole point of
+   *  the resolveTieGeometry() refactor (see file header). A hook whose
+   *  kinkPoint coincides with its base (a cross-tie end, or a circular
+   *  main hoop — both have no "kink along the edge" step) still draws
+   *  correctly: the redundant M/L to the same point is a no-op visually. */
+  function drawHookPath(group, hook, strokeAttrs) {
+    if (!hook) return;
+    const b = { x: hook.base.x * MM_TO_PX, y: hook.base.y * MM_TO_PX };
+    const k = { x: hook.kinkPoint.x * MM_TO_PX, y: hook.kinkPoint.y * MM_TO_PX };
+    const t = { x: hook.tip.x * MM_TO_PX, y: hook.tip.y * MM_TO_PX };
     group.appendChild(svg('path', Object.assign({
-      d: `M ${mid.x.toFixed(2)} ${mid.y.toFixed(2)} L ${start.x.toFixed(2)} ${start.y.toFixed(2)} L ${tip.x.toFixed(2)} ${tip.y.toFixed(2)}`,
+      d: `M ${b.x.toFixed(2)} ${b.y.toFixed(2)} L ${k.x.toFixed(2)} ${k.y.toFixed(2)} L ${t.x.toFixed(2)} ${t.y.toFixed(2)}`,
       fill: 'none',
     }, strokeAttrs)));
   }
@@ -266,9 +247,8 @@
     const cover = col.geometry.clearCover || 40;
     if (global.App.ColumnModel && global.App.ColumnModel.normalizeTies) global.App.ColumnModel.normalizeTies(col);
     const ties = Array.isArray(col.ties) ? col.ties : [];
-    const mainConfig = ties.find((c) => (c.legs || []).some((l) => l.role === 'main'));
-    const tieDia = (mainConfig && mainConfig.diameter) || 8;
-    const hookAngle = (mainConfig && mainConfig.hook) || 135;
+    const mainTie = ties.find((t) => t.role === 'main');
+    const tieDia = (mainTie && mainTie.diameter) || 8;
 
     const bbox = boundsOf(outline.vertices);
     const svgW = (bbox.w * MM_TO_PX) + 240;
@@ -277,7 +257,7 @@
 
     const idPrefix = `xs-${col.id}`;
     const diametersPresent = bars.map((b) => b.diameter);
-    if (tieDia) diametersPresent.push(tieDia);
+    ties.forEach((t) => { if (t.diameter) diametersPresent.push(t.diameter); });
     const { hatchId, gradientIds } = buildDefs(svgRoot, idPrefix, diametersPresent);
 
     const group = svg('g', { transform: 'translate(40,40)' });
@@ -292,76 +272,46 @@
       group.appendChild(poly(Geometry.offsetPolygon(outline.vertices, Geometry.safeDepth(outline, cover)), { fill: 'none', stroke: 'var(--annotate)', 'stroke-width': 1, 'stroke-dasharray': '4 3' }));
     }
 
-    // --- Tie legs: every main perimeter hoop + every cross-tie ---------
-    // Each config can have its own diameter, so the "tie line" thickness/
-    // depth is per-leg, not a single fixed value like before. A cross-tie
-    // whose anchor bar no longer resolves (stale reference — calc.js
-    // already surfaces this as a check) is skipped here too, silently in
-    // THIS view since the check list is where it belongs, not a drawing
-    // error.
+    // --- Ties: every main perimeter hoop + every cross-tie -------------
+    // Each tie has its own diameter now (no shared "configuration" — see
+    // column.js's tie schema notes), so the "tie line" thickness/depth is
+    // genuinely per-tie. A cross-tie whose anchor bar no longer resolves
+    // (stale reference — calc.js already surfaces this as a check) is
+    // skipped here too, silently in THIS view since the check list is
+    // where it belongs, not a drawing error.
     //
-    // Corners are rounded (real ties bend around a finite radius, they
-    // don't mitre like a machined frame) and the main hoop gets a drawn
-    // hook tail at its longest edge — see file header for why this is a
-    // generic visual glyph for now, not yet driven by a stored hook side.
-    ties.forEach((config) => {
-      const legDia = config.diameter || 8;
-      const legHookDeg = config.hook || 135;
-      (config.legs || []).forEach((leg) => {
-        if (leg.role === 'main') {
-          const tieStroke = { fill: 'none', stroke: 'var(--text-muted)', 'stroke-width': 1.6 };
-          const bendRadiusPx = Math.max(3, legDia * 2 * MM_TO_PX); // ~2x tie dia, standard minimum bend — drawing heuristic, see file header
-          if (outline.isCircle) {
-            const r = outline.circle.r;
-            circleAt(group, r, r, Math.max(0, r - cover - legDia / 2), tieStroke);
-            // Hook tail on a circular tie: a short radial kick near the
-            // top of the ring — there's no "edge" to hang it off, so this
-            // is drawn directly rather than via addTieHook (which needs
-            // polygon vertices).
-            const ringR = Math.max(0, r - cover - legDia / 2);
-            const hookBase = { x: r * MM_TO_PX, y: (r - ringR) * MM_TO_PX };
-            const tip = { x: hookBase.x + bendRadiusPx * 1.6, y: hookBase.y - bendRadiusPx * 0.6 };
-            group.appendChild(svg('line', { x1: hookBase.x, y1: hookBase.y, x2: tip.x, y2: tip.y, stroke: 'var(--text-muted)', 'stroke-width': 1.6 }));
-          } else {
-            const ringVerticesMm = Geometry.offsetPolygon(outline.vertices, Geometry.safeDepth(outline, cover + legDia / 2));
-            const ringVerticesPx = ringVerticesMm.map((v) => ({ x: v.x * MM_TO_PX, y: v.y * MM_TO_PX }));
-            const path = roundedPolyPathPx(ringVerticesPx, bendRadiusPx);
-            group.appendChild(svg('path', Object.assign({ d: path }, tieStroke)));
-            const hookEdgeIdx = pickHookEdgeIndex(ringVerticesMm);
-            const centroidPx = { x: centroid.x * MM_TO_PX, y: centroid.y * MM_TO_PX };
-            addTieHookAtEdgeMid(group, ringVerticesPx, hookEdgeIdx, legHookDeg, Math.max(7, legDia * 3.2 * MM_TO_PX), { stroke: 'var(--text-muted)', 'stroke-width': 1.6 }, centroidPx);
-          }
-        } else if (leg.role === 'cross') {
-          const a = Geometry.resolveTieAnchor(bars, leg.anchorA);
-          const b = Geometry.resolveTieAnchor(bars, leg.anchorB);
-          if (!a || !b) return; // stale — skip drawing, calc.js's check list already flags it
-          const x1 = a.x * MM_TO_PX, y1 = a.y * MM_TO_PX, x2 = b.x * MM_TO_PX, y2 = b.y * MM_TO_PX;
-          group.appendChild(svg('line', {
-            x1, y1, x2, y2, stroke: 'var(--warning)', 'stroke-width': 1.5, 'stroke-dasharray': '3 2',
-          }));
-          // Hook-style ends instead of plain perpendicular ticks: a short
-          // stub bent at the config's hook angle, alternating 135°/90°
-          // between the two ends (standard cross-tie drafting practice —
-          // real "which end gets which angle" will come from a stored
-          // hookA/hookB field once the tie-authoring schema lands).
-          const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
-          const dir = { x: dx / len, y: dy / len };
-          const perp = { x: -dir.y, y: dir.x };
-          const stubLen = Math.max(5, legDia * 2.5 * MM_TO_PX);
-          [
-            { pt: { x: x1, y: y1 }, along: dir, angle: legHookDeg },
-            { pt: { x: x2, y: y2 }, along: { x: -dir.x, y: -dir.y }, angle: legHookDeg === 135 ? 90 : 135 },
-          ].forEach(({ pt, along, angle }) => {
-            const rad = ((180 - angle) * Math.PI) / 180;
-            const kick = {
-              x: along.x * Math.cos(rad) - perp.x * Math.sin(rad),
-              y: along.y * Math.cos(rad) - perp.y * Math.sin(rad),
-            };
-            const tip = vadd(pt, vscale(vnorm(kick), stubLen));
-            group.appendChild(svg('line', { x1: pt.x, y1: pt.y, x2: tip.x, y2: tip.y, stroke: 'var(--warning)', 'stroke-width': 1.5 }));
-          });
+    // All hook/ring/path geometry comes from Geometry.resolveTieGeometry()
+    // — this view only converts those real-mm points to px and draws
+    // them. Corners are still rounded here at DRAW time only (a real tie
+    // bends around a finite radius rather than mitring like a machined
+    // frame — a rendering treatment of the ring path, not part of the
+    // ring's own data), everything else below is pure mm-to-px scaling.
+    ties.forEach((tie) => {
+      const legDia = tie.diameter || 8;
+      const geo = Geometry.resolveTieGeometry(col, tie, bars);
+      if (tie.role === 'main') {
+        const tieStroke = { fill: 'none', stroke: 'var(--text-muted)', 'stroke-width': 1.6 };
+        const hookStroke = { stroke: 'var(--text-muted)', 'stroke-width': 1.6 };
+        const bendRadiusPx = Math.max(3, legDia * 2 * MM_TO_PX); // ~2x tie dia, standard minimum bend — a drawing-only corner treatment, see comment above
+        if (geo.main.isCircle) {
+          const { cx, cy, r } = geo.main.circle;
+          circleAt(group, cx, cy, r, tieStroke);
+        } else {
+          const ringVerticesPx = geo.main.ringVertices.map((v) => ({ x: v.x * MM_TO_PX, y: v.y * MM_TO_PX }));
+          group.appendChild(svg('path', Object.assign({ d: roundedPolyPathPx(ringVerticesPx, bendRadiusPx) }, tieStroke)));
         }
-      });
+        drawHookPath(group, geo.main.hook, hookStroke);
+      } else if (tie.role === 'cross') {
+        if (!geo.resolved) return; // stale — skip drawing, calc.js's check list already flags it
+        const crossStroke = { stroke: 'var(--warning)', 'stroke-width': 1.5 };
+        group.appendChild(svg('line', {
+          x1: geo.pointA.x * MM_TO_PX, y1: geo.pointA.y * MM_TO_PX,
+          x2: geo.pointB.x * MM_TO_PX, y2: geo.pointB.y * MM_TO_PX,
+          stroke: 'var(--warning)', 'stroke-width': 1.5, 'stroke-dasharray': '3 2',
+        }));
+        drawHookPath(group, geo.hookA, crossStroke);
+        drawHookPath(group, geo.hookB, crossStroke);
+      }
     });
 
     // --- Overall dimensions --------------------------------------------
