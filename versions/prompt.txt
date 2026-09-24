@@ -1,0 +1,566 @@
+Continue working on the current SteelIQ codebase **after the geometry refactor already performed**.
+
+Do not start a new architecture from scratch. Inspect the current implementation and finish the integration properly.
+
+## 1. Fix ALL current runtime errors first
+
+Start the application and reproduce every console/runtime error.
+
+Currently there is at least:
+
+```text
+Uncaught TypeError:
+Cannot read properties of undefined (reading 'label')
+
+at columnList.js:45
+```
+
+Do not only patch this individual error.
+
+Trace why it happens and fix the underlying schema mismatch.
+
+Then search the ENTIRE repository for remaining old-schema references such as:
+
+```text
+col.type
+column.type
+col.bars
+column.bars
+col.concreteGrade
+col.steelGrade
+col.designCode
+```
+
+and every other property belonging to the previous column model.
+
+Update all consumers to the new canonical model.
+
+Do NOT reintroduce the old schema just to make errors disappear.
+
+---
+
+# 2. Establish the new canonical column model
+
+The new model should remain the source of truth.
+
+Conceptually:
+
+```text
+Column
+├── geometry
+│   └── section
+├── longitudinalBars
+├── reinforcementZones
+├── ties
+├── splices
+├── loads
+└── design
+    ├── concreteGrade
+    ├── steelGrade
+    └── designCode
+```
+
+All UI, calculations, BBS, reports and rendering must consume this model.
+
+If compatibility with old project files is required, use:
+
+```text
+old schema
+   ↓
+migration
+   ↓
+canonical schema
+```
+
+Do not keep two active schemas.
+
+---
+
+# 3. Fully integrate the new reinforcement geometry
+
+The new geometry system must become the source of truth for reinforcement.
+
+Every physical reinforcement element should be represented as an engineering object.
+
+For example:
+
+```text
+LongitudinalBar
+    ├── id
+    ├── diameter
+    ├── grade
+    └── Path3D
+
+Tie
+    ├── id
+    ├── diameter
+    ├── grade
+    ├── hooks
+    └── Path3D
+
+CrossTie
+    ├── id
+    ├── diameter
+    ├── grade
+    └── Path3D
+```
+
+Do not create separate fake geometry for different views.
+
+The same Path3D must drive:
+
+```text
+Plan
+Elevation
+3D
+BBS
+Clearance
+Clash detection
+Measurements
+Reports
+```
+
+---
+
+# 4. Path3D must support real geometry
+
+Do not reduce everything to simple point-to-point lines.
+
+Support:
+
+```text
+Point3D
+Line3D
+Arc3D
+Polyline3D
+Path3D
+Hook geometry
+Bend geometry
+```
+
+A reinforcement path should be able to contain:
+
+```text
+Line
+→ Bend/Arc
+→ Line
+→ Bend/Arc
+→ Line
+→ Hook
+```
+
+Store actual bend radius and hook geometry.
+
+The path must be able to calculate:
+
+```text
+exact centerline length
+segment lengths
+arc lengths
+bend information
+hook information
+bounding box
+closest point
+intersection
+distance
+```
+
+---
+
+# 5. Diameter must create physical reinforcement geometry
+
+Do not treat reinforcement as infinitely thin lines.
+
+A:
+
+```text
+20 mm bar
+```
+
+has:
+
+```text
+radius = 10 mm
+```
+
+An:
+
+```text
+8 mm tie
+```
+
+has:
+
+```text
+radius = 4 mm
+```
+
+Use diameter/radius when calculating:
+
+```text
+bar-bar clearance
+bar-tie clearance
+tie-tie clearance
+hook-bar collision
+tie-end collision
+steel-boundary clearance
+physical overlap
+```
+
+For two reinforcement centerlines:
+
+```text
+clearance =
+centerline distance
+-
+(radius1 + radius2)
+```
+
+Negative clearance means physical overlap.
+
+---
+
+# 6. Tie-end and hook geometry
+
+Make this fully generalized.
+
+If two tie ends/hooks approach each other, the engine must understand the actual geometry.
+
+Detect:
+
+```text
+hook-hook overlap
+hook-bar collision
+tie-end collision
+tie-tie collision
+insufficient clearance
+invalid hook placement
+```
+
+Do not implement this as a special case for one rectangular tie.
+
+It must work for arbitrary reinforcement paths.
+
+---
+
+# 7. Frontend must remain simple
+
+Do NOT make users manually construct Path3D.
+
+Keep the existing workflow:
+
+```text
+Add Bar
+Add Tie
+Edit
+Move
+Delete
+Duplicate
+```
+
+When the user says:
+
+```text
+Add rectangular tie
+```
+
+the application generates the correct:
+
+```text
+Path3D
++
+bends
++
+hooks
++
+diameter
+```
+
+automatically.
+
+The geometry engine handles the complexity.
+
+---
+
+# 8. Frontend element identification
+
+The UI must understand what the user clicks.
+
+If the user clicks a reinforcement element, return its engineering object:
+
+```js
+{
+    id: "T4",
+    type: "tie",
+    diameter: 8,
+    pathId: "path-T4"
+}
+```
+
+Similarly:
+
+```text
+B1 → longitudinalBar
+T1 → tie
+CT1 → crossTie
+```
+
+Highlight the complete engineering element when selected.
+
+Do not treat every visual mesh/segment as a separate engineering object.
+
+---
+
+# 9. Clash detection
+
+Implement a proper reinforcement clash/clearance engine.
+
+At minimum:
+
+```text
+bar ↔ bar
+bar ↔ tie
+bar ↔ cross tie
+tie ↔ tie
+hook ↔ bar
+hook ↔ tie
+steel ↔ concrete boundary
+```
+
+Return structured results:
+
+```js
+{
+    type: "BAR_TIE",
+    elementA: "B1",
+    elementB: "T2",
+    clearance: -2.4,
+    status: "CLASH"
+}
+```
+
+Use appropriate tolerance handling for floating-point geometry.
+
+---
+
+# 10. BBS must use the actual geometry
+
+BBS must no longer calculate reinforcement length from simplified bounding dimensions where an actual Path3D exists.
+
+Use:
+
+```text
+Path3D
+    ↓
+exact centerline length
+    ↓
+bend/hook information
+    ↓
+code/fabrication rules
+    ↓
+cutting length
+    ↓
+weight
+    ↓
+BBS
+```
+
+The BBS must remain synchronized with the actual reinforcement geometry.
+
+If the user moves or changes a bar/tie, BBS should update from the changed geometry.
+
+---
+
+# 11. Calculations must NOT depend directly on rendering geometry
+
+Keep this separation:
+
+```text
+Engineering Model
+       │
+       ├── Structural calculations
+       │
+       └── Reinforcement geometry
+                  │
+                  ├── 2D renderer
+                  ├── 3D renderer
+                  └── BBS
+```
+
+The Three.js mesh is a visualization.
+
+It is NOT the engineering source of truth.
+
+---
+
+# 12. Fix all UI consumers
+
+Audit:
+
+```text
+columnList
+propertiesPanel
+reinforcement panels
+loads panel
+design panel
+BBS workspace
+CAD
+3D renderer
+reports
+export/import
+state manager
+suggestions
+```
+
+Every component must use the canonical model.
+
+Do not stop after fixing the first console error.
+
+Continue until:
+
+```text
+browser console = no unexpected errors
+```
+
+---
+
+# 13. Preserve existing functionality
+
+Do not remove working:
+
+* column creation
+* section types
+* reinforcement placement
+* ties
+* loads
+* design calculations
+* BBS
+* CAD
+* 3D
+* reports
+* import/export
+
+If an API must change, update all consumers.
+
+Do not truncate existing files.
+
+Do not replace working engineering calculations with placeholders.
+
+---
+
+# 14. Validation
+
+Add/maintain validation for:
+
+```text
+invalid section
+invalid polygon
+bar outside section
+bar overlap
+insufficient cover
+insufficient clearance
+invalid tie geometry
+invalid hook
+invalid bend radius
+NaN
+Infinity
+negative dimensions
+```
+
+Validation must happen before engineering calculations.
+
+---
+
+# 15. Testing
+
+After implementation, test at minimum:
+
+### Basic
+
+```text
+create column
+change section
+add bars
+add ties
+edit bars
+edit ties
+delete reinforcement
+save
+load
+```
+
+### Geometry
+
+```text
+4 longitudinal bars + tie
+8 longitudinal bars + tie
+bends
+hooks
+tie-end overlap
+bar/tie collision
+bar/bar collision
+clearance
+```
+
+### BBS
+
+Verify that changing actual geometry changes:
+
+```text
+cutting length
+quantity
+weight
+BBS
+```
+
+### Rendering
+
+Verify:
+
+```text
+Plan
+Elevation
+3D
+```
+
+all represent the same reinforcement geometry.
+
+### Engineering
+
+Verify existing column/load/design calculations still work.
+
+---
+
+# 16. Final requirement
+
+Do not tell me only what is wrong.
+
+**Implement the fixes.**
+
+Keep working through the errors until the application starts cleanly and the new geometry system is actually integrated into:
+
+```text
+Column
+→ Reinforcement
+→ Tie geometry
+→ Clash detection
+→ BBS
+→ 2D
+→ 3D
+```
+
+At the end provide:
+
+```text
+1. Errors fixed
+2. Old-schema references removed
+3. Geometry changes
+4. Clash/clearance changes
+5. BBS changes
+6. Files modified
+7. Tests run
+8. Tests passed
+9. Remaining genuine limitations
+```
+
+Do not claim completion if there are still runtime errors or broken workflows.

@@ -42,7 +42,7 @@
         <span class="swatch" style="background:${col.swatch}"></span>
         <div class="ci-main">
           <input class="ci-name" value="${escapeHtml(col.name)}" readonly spellcheck="false" />
-          <div class="ci-meta">${App.ColumnTypes[col.type].label} · ${col.story || 'No story set'}</div>
+          <div class="ci-meta">${escapeHtml(typeLabel)} · ${escapeHtml(col.story || 'No story set')}</div>
         </div>
         <span class="ci-qty" title="Quantity in building">×${col.quantity}</span>
         <div class="ci-actions">
