@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RAVEN Studio — Diagram Language</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#101317;--panel:#171b20;--panel2:#1d2229;--panel3:#242a32;
+  --line:#303740;--line-soft:#252b33;--text:#e5e9ee;--muted:#84909d;
+  --accent:#ff6238;--accent-soft:rgba(255,98,56,.13);--teal:#22d3c5;
+  --red:#ff6b6b;--green:#51d6a2;--blue:#8aa9c8;
+  /* CAD viewport theme tokens retained from the original grid engine */
+  --bg-canvas:#101317;--bg-panel:#171b20;--bg-panel-alt:#1d2229;
+  --border:#303740;--border-strong:#39414a;--grid-line:#2b323a;
+  --text-primary:#e5e9ee;--text-secondary:#aab3be;--text-muted:#84909d;
+  --annotate:#22d3c5;--radius-sm:4px;--font-mono:"Cascadia Code",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:13px/1.45 Inter,"Segoe UI",Arial,sans-serif}
+button,textarea,input,select{font:inherit}
+button{border:1px solid var(--line);background:#20262e;color:#cbd2db;border-radius:4px;padding:7px 10px;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+button:hover{background:#2a323c;border-color:#505b68;color:#fff}
+button.primary{background:var(--accent);color:#151719;border-color:var(--accent);font-weight:700}
+button.primary:hover{background:#ff7955}
+code{font-family:"Cascadia Code",Consolas,monospace;color:#a9c7e6}
+.top{height:43px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 12px;background:#171a1f}
+.logo{font-weight:850;letter-spacing:.08em;font-size:15px;color:#f0f2f4}.logo b{color:var(--accent)}
+.sub{color:#8995a3;font-size:11px;border-left:1px solid #39414b;padding-left:12px}
+.top .spacer{flex:1}.status{font-size:11px;color:var(--muted)}
+.workspace{height:calc(100% - 43px);display:flex;min-width:0;min-height:0;overflow:hidden}
+.panel{background:var(--panel);display:flex;flex-direction:column;min-width:190px;overflow:hidden;min-height:0;flex-shrink:0}
+.left{width:320px;min-width:230px}.right{width:260px;min-width:210px}
+.panelhead{height:36px;flex-shrink:0;padding:0 12px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.055em;color:#c8d0d9}
+.panelbody{padding:10px;overflow:auto;min-height:0}
+.resizer{width:4px;background:#0f1216;cursor:col-resize;position:relative;flex-shrink:0;z-index:5}
+.resizer:after{content:"";position:absolute;top:0;bottom:0;left:1px;width:1px;background:#2a3038}
+.resizer:hover:after,.resizer.dragging:after{background:var(--accent)}
+.editor-label{display:flex;justify-content:space-between;color:#8b98a6;font-size:10px;text-transform:uppercase;letter-spacing:.09em;margin-bottom:7px}
+#source{width:100%;height:100%;min-height:250px;resize:none;border:1px solid #303944;border-radius:4px;background:#11151a;color:#c8d8e9;padding:12px;font:12px/1.7 "Cascadia Code",Consolas,monospace;outline:none;tab-size:2;white-space:pre;overflow:auto}
+#source:focus{border-color:#68798b}
+.editor-wrap{display:flex;flex-direction:column;flex:1;min-height:0}
+.editor-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+.hint{color:#84909d;font-size:10px;margin-top:9px}
+.center{flex:1 1 0;min-width:220px;min-height:0;height:100%;display:flex;flex-direction:column;background:#101317;overflow:hidden}
+.canvas-toolbar{height:38px;flex-shrink:0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px;padding:0 9px;background:#171b20}
+.canvas-toolbar .spacer{flex:1}
+.stage-wrap{position:relative;flex:1 1 auto;min-height:0;height:0;width:100%;padding:0;overflow:hidden}
+.canvas-stage{position:absolute;inset:0;width:100%;height:100%;min-height:1px;overflow:hidden;background-color:#101317}
+.canvas-stage .raven-canvas-content{position:absolute;inset:0;transform-origin:0 0;overflow:visible}
+.canvas-stage svg{overflow:visible}
+.empty{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;color:var(--muted);text-align:center}
+.empty strong{display:block;color:var(--text);font-size:18px;margin-bottom:6px}
+.canvas-status{height:25px;flex-shrink:0;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 10px;font-size:10px;color:#8b98a6;background:#171b20}
+.section{border:1px solid #303740;border-radius:5px;padding:10px;margin-bottom:8px;background:#191e24}
+.section h3{font-size:10px;text-transform:uppercase;letter-spacing:.09em;color:#8b98a6;margin:0 0 8px}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #2b3139;font-size:11px}
+.kv:last-child{border:0}.kv span{color:#91a0af}.kv strong{font-weight:600;color:#e1e6eb;text-align:right;overflow-wrap:anywhere}
+.error{color:var(--red);font-size:11px;margin:5px 0}.success{color:var(--green);font-size:11px}
+.pill{display:inline-block;border:1px solid #35404b;border-radius:3px;padding:2px 6px;font-size:10px;color:#a4b0bd;background:#1c2229}
+.examples{display:flex;gap:6px;flex-wrap:wrap}.footnote{font-size:10px;color:#9ba7b5;line-height:1.7}
+@media(max-width:850px){.right{display:none}.left{width:270px}.top .sub{display:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="logo"><b>R</b>AVEN</div><div class="sub">Language Studio / early prototype</div>
+  <div class="spacer"></div><span class="status" id="top-status">Ready</span>
+  <button id="render-btn" class="primary">Render ▶</button><button id="export-btn">Export SVG</button>
+</header>
+<main class="workspace" id="workspace">
+  <aside class="panel left" id="left-panel">
+    <div class="panelhead"><span>Source</span><span class="pill">.raven</span></div>
+    <div class="panelbody editor-wrap">
+      <div class="editor-label"><span>RAVEN code</span><span id="line-count">0 lines</span></div>
+      <textarea id="source" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="RAVEN source"></textarea>
+      <div class="editor-actions"><button id="sample-btn">Load example</button><button id="clear-btn">Clear</button></div>
+      <p class="hint">Ctrl/⌘ + Enter to render. Use <code>##</code> for built-ins and <code>#</code> for variables.</p>
+    </div>
+  </aside>
+  <div class="resizer" id="resize-left" role="separator" aria-label="Resize source panel"></div>
+  <section class="center">
+    <div class="canvas-toolbar"><span class="pill" id="render-status">No render yet</span><span class="pill" style="border-color:#684133;color:#ff956f">RAVEN · BETA</span><span class="spacer"></span><button id="grid-settings">Grid &amp; View</button><button id="fit-btn">Fit</button><button id="reset-btn">Reset view</button><button id="zoom-out">−</button><button id="zoom-in">+</button></div>
+    <div class="stage-wrap"><div id="raven-canvas-stage" class="canvas-stage"></div><div id="empty-state" class="empty"><div><strong>RAVEN canvas</strong>Write a few RAVEN commands, then render.</div></div></div>
+    <div class="canvas-status"><span id="canvas-message">Ready for source</span><span id="zoom-label">Viewport ready</span></div>
+  </section>
+  <div class="resizer" id="resize-right" role="separator" aria-label="Resize properties panel"></div>
+  <aside class="panel right" id="right-panel">
+    <div class="panelhead"><span>Inspector</span><span class="pill">Live model</span></div>
+    <div class="panelbody">
+      <div class="section"><h3>Diagram</h3><div class="kv"><span>Title</span><strong id="inspect-title">—</strong></div><div class="kv"><span>Shapes</span><strong id="inspect-shapes">0</strong></div><div class="kv"><span>Connections</span><strong id="inspect-edges">0</strong></div></div>
+      <div class="section"><h3>Variables</h3><div id="inspect-vars" class="footnote">No variables yet.</div></div>
+      <div class="section"><h3>Diagnostics</h3><div id="diagnostics" class="footnote">No diagnostics.</div></div>
+      <div class="section"><h3>Starter syntax</h3><div class="footnote"><code>##rect Room [120, 80]</code><br><code>##circle Start [40]</code><br><code>##diamond Check ["Valid?"]</code><br><code>A -> B [yes]</code><br><code>#width = 12</code><br><code>##calc #area = #width * 8</code></div></div>
+    </div>
+  </aside>
+</main>
+<script src="./cadViewport.js"></script>
+<script src="./cadGrid.js"></script>
+<script src="./ravenEngine.js"></script>
+<script src="./ravenRenderer.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const SAMPLE = `##diagram "RAVEN Login Flow"
+
+#username = "admin"
+#password = "1234"
+#attempts = 2
+#valid = #username == "admin" & #password == "1234"
+##calc #can_retry = #attempts < 3
+
+##oval Start ["Start"]
+##parallelogram Input ["Enter credentials"]
+##diamond Check ["Valid?"]
+##rect Dashboard ["Dashboard"]
+##rect Denied ["Access denied"]
+##diamond Retry ["Retry available?"]
+##oval Exit ["Exit"]
+
+Start -> Input
+Input -> Check
+Check -> Dashboard [yes]
+Check -> Denied [no]
+Denied -> Retry
+Retry -> Input [yes]
+Retry -> Exit [no]`;
+  const source=$('source');
+  let viewport=null, lastModel=null, lastSvg=null, lastGeometry=null;
+
+  function initViewport() {
+    if (!window.App || !App.CadGrid || !App.CadGrid.createRavenViewport) {
+      $('canvas-message').textContent='CAD viewport failed to load'; return;
+    }
+    viewport=App.CadGrid.createRavenViewport({
+      id:'raven-main-viewport',stage:'raven-canvas-stage',
+      viewportId:'raven-canvas-content',overlayId:'raven-canvas-grid',
+      label:'RAVEN',mode:'full',mmToPx:1,initialPanX:60,initialPanY:45,
+      showGrid:true,showAxes:false,showOriginMarker:false,
+      showScaleBar:false,showCursorCoord:true,showZoomPct:true,
+      init:false,
+      hud:{autoCreate:false,autoCreateSettings:false}
+    });
+    if(viewport) {
+      viewport.init();
+      if (typeof viewport.on === 'function') viewport.on('change', view => { $('zoom-label').textContent = Math.round(view.scale * 100) + '% zoom'; });
+    }
+  }
+  function render() {
+    const text=source.value;
+    $('line-count').textContent=text.split(/\r?\n/).length+' lines';
+    $('empty-state').style.display='none';
+    const model=Raven.Engine.parse(text);
+    lastModel=model;
+    const diagnostics=$('diagnostics'); diagnostics.replaceChildren();
+    if(model.errors.length) {
+      model.errors.forEach(e=>{const d=document.createElement('div');d.className='error';d.textContent=`Line ${e.line}: ${e.message}`;diagnostics.appendChild(d);});
+      $('render-status').textContent=`${model.errors.length} error(s)`;
+      $('top-status').textContent='Needs correction';
+    } else {
+      const d=document.createElement('div');d.className='success';d.textContent='No syntax errors';diagnostics.appendChild(d);
+      $('render-status').textContent='Rendered successfully';$('top-status').textContent='Ready';
+    }
+    $('inspect-title').textContent=model.title;
+    $('inspect-shapes').textContent=model.shapes.length;
+    $('inspect-edges').textContent=model.connections.length;
+    const vars=$('inspect-vars');vars.replaceChildren();
+    const entries=Object.entries(model.variables);
+    if(!entries.length) vars.textContent='No variables declared.';
+    entries.forEach(([k,v])=>{const row=document.createElement('div');row.className='kv';const a=document.createElement('span');a.textContent='#'+k;const b=document.createElement('strong');b.textContent=String(v);row.append(a,b);vars.appendChild(row);});
+    $('canvas-message').textContent=model.errors.length?`${model.errors.length} issue(s) — rendering valid elements`: `${model.shapes.length} shapes · ${model.connections.length} connections`;
+    if(!viewport) return;
+    try {
+      const result=Raven.Renderer.render(model);
+      lastSvg=result.svg;lastGeometry=result.geometry;
+      viewport.setContent(result.svg);
+      requestAnimationFrame(()=>{ if(viewport) viewport.fitToContent(70); });
+    } catch(err) {
+      console.error(err); $('canvas-message').textContent='Renderer error: '+err.message;
+    }
+  }
+  function exportSvg(){
+    if(!lastSvg) { render(); if(!lastSvg)return; }
+    const clone=lastSvg.cloneNode(true);
+    clone.setAttribute('xmlns','http://www.w3.org/2000/svg');
+    const blob=new Blob([new XMLSerializer().serializeToString(clone)],{type:'image/svg+xml;charset=utf-8'});
+    const url=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=url;a.download='raven-diagram.svg';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  $('render-btn').addEventListener('click',render);
+  $('sample-btn').addEventListener('click',()=>{source.value=SAMPLE;render();});
+  $('clear-btn').addEventListener('click',()=>{source.value='';lastModel=null;lastSvg=null;if(viewport)viewport.clearContent();$('empty-state').style.display='grid';$('diagnostics').textContent='No diagnostics.';$('inspect-vars').textContent='No variables yet.';$('inspect-title').textContent='—';$('inspect-shapes').textContent='0';$('inspect-edges').textContent='0';$('canvas-message').textContent='Canvas cleared';});
+  $('export-btn').addEventListener('click',exportSvg);
+  $('grid-settings').addEventListener('click',()=>viewport&&viewport.openSettings($('grid-settings')));
+  $('fit-btn').addEventListener('click',()=>viewport&&viewport.fitToContent(70));
+  $('reset-btn').addEventListener('click',()=>viewport&&viewport.resetView());
+  $('zoom-in').addEventListener('click',()=>viewport&&viewport.zoomBy(1.2));
+  $('zoom-out').addEventListener('click',()=>viewport&&viewport.zoomBy(1/1.2));
+  source.addEventListener('input',()=>{$('line-count').textContent=source.value.split(/\r?\n/).length+' lines';});
+  source.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();render();}});
+  function resizable(resizerId,panelId,side){
+    const bar=$(resizerId),panel=$(panelId);let startX=0,startW=0;
+    bar.addEventListener('pointerdown',e=>{startX=e.clientX;startW=panel.getBoundingClientRect().width;bar.classList.add('dragging');bar.setPointerCapture(e.pointerId);});
+    bar.addEventListener('pointermove',e=>{if(!bar.hasPointerCapture(e.pointerId))return;const delta=e.clientX-startX;const width=side==='left'?startW+delta:startW-delta;panel.style.width=Math.max(210,Math.min(560,width))+'px';});
+    const stop=()=>bar.classList.remove('dragging');
+    bar.addEventListener('pointerup',stop);bar.addEventListener('pointercancel',stop);
+  }
+  resizable('resize-left','left-panel','left');resizable('resize-right','right-panel','right');
+  window.addEventListener('resize',()=>{if(viewport){viewport.render();requestAnimationFrame(()=>viewport.fitToContent(70));}});
+  if (window.ResizeObserver) {
+    const stageWrap = document.querySelector('.stage-wrap');
+    const stageObserver = new ResizeObserver(() => {
+      if (viewport && lastSvg && stageWrap.clientWidth > 0 && stageWrap.clientHeight > 0) {
+        requestAnimationFrame(() => viewport.fitToContent(70));
+      }
+    });
+    stageObserver.observe(stageWrap);
+  }
+  initViewport();source.value=SAMPLE;render();
+})();
+</script>
+</body>
+</html>
