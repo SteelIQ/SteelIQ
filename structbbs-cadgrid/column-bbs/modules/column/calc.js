@@ -105,132 +105,98 @@
 
   // ----------------------------------------------------------- volumes/weights
 
-  /** Longitudinal steel weight for ONE instance of the column. Cutting
-   *  length = floor-to-floor height + one tension lap length (Phase 7),
-   *  since a column bar is normally cut long enough to lap into the
-   *  next lift above — this supersedes Phase 6's clear-height-only
-   *  placeholder now that lap length is actually computed. */
+  /** Longitudinal steel weight for ONE instance of the column.
+   *  Cutting length is the 3D centerline: floor-to-floor shaft, a 1:6
+   *  crank (two real bends) so the bar can lap beside the lift above,
+   *  then one tension lap. A group set to a plain lap or a cut-off has
+   *  no crank. Every bar in the group is measured from its own path,
+   *  so a hand-moved bar's crank direction is the one that was stored. */
   function longitudinalSteelWeight(column) {
-    const floorHeightM = (column.geometry.floorHeight || column.geometry.height || 0) / 1000;
+    const ColumnModel = global.App.ColumnModel;
+    const RebarPath = global.App.RebarPath;
+    ColumnModel.normalizeReinforcement(column);
+    const model = RebarPath.ensure(column);
     const rows = column.bars.map((g) => {
       const lapMm = DevLap.lapLength(g.diameter, column.steelGrade, column.concreteGrade, 'tension');
-      const lengthM = floorHeightM + lapMm / 1000;
+      const pieces = model.pieces.filter((p) => p.kind === 'longitudinal' && p.groupId === g.id);
+      const lengthMm = pieces.reduce((s, p) => s + p.lengthMm, 0) / (pieces.length || 1);
+      const lengthM = lengthMm / 1000;
       const unitWt = unitWeightKgPerM(g.diameter);
       const weightPerBar = unitWt * lengthM;
-      const totalWeight = weightPerBar * g.count;
+      const totalWeight = pieces.length
+        ? unitWt * (pieces.reduce((s, p) => s + p.lengthMm, 0) / 1000)
+        : weightPerBar * g.count;
+      const top = (g.ends && g.ends.top) || 'lap-crank';
       return {
         groupId: g.id, diameter: g.diameter, count: g.count, placement: g.placement,
-        unitWeightKgPerM: unitWt, floorHeightM, lapLengthMm: Math.round(lapMm), lengthM,
+        unitWeightKgPerM: unitWt, floorHeightM: (column.geometry.floorHeight || column.geometry.height || 0) / 1000,
+        lapLengthMm: Math.round(lapMm), lengthM, endTop: top,
         weightPerBarKg: weightPerBar, totalKg: totalWeight,
       };
     });
     const totalKg = rows.reduce((s, r) => s + r.totalKg, 0);
     return {
       rows, totalKg,
-      note: `Cutting length = floor-to-floor height + one tension lap length per bar (assumes the bar laps into the lift above). ${DevLap.disclosureFor(column.designCode)}`,
+      note: `Cutting length is the stored 3D centerline: floor-to-floor height, plus a 1:6 crank (two bends at the IS 2502 pin radius) and one tension lap into the lift above, unless the bar group is set to a straight lap or a cut-off. ${DevLap.disclosureFor(column.designCode)}`,
     };
   }
 
-  /** Tie/stirrup weight, now leg-aware across MULTIPLE tie configurations
-   *  (main perimeter hoop + any number of cross-ties restraining internal
-   *  bars — IS 456 Cl. 26.5.3.2(c)). Returns one row per leg per config,
-   *  the same "rows[] + totalKg" shape longitudinalSteelWeight() already
-   *  uses, so BBS/Calc panels loop over it the same way.
-   *
-   *  A cross-tie leg's cutting length is a straight segment between its
-   *  two anchor bars plus two hooks — genuinely different from a hoop's
-   *  perimeter-minus-corner-bends, and is disclosed as a straight-leg
-   *  simplification (no Z-offset modeled) in the row's own note.
-   *
-   *  A cross-tie whose anchor bar no longer exists (group deleted, or
-   *  shrunk below the referenced index — e.g. after a bar-count edit)
-   *  is skipped, not thrown on; it's reported back in `warnings` so the
-   *  UI can surface it as an actual check rather than a silent gap. */
+  /** Tie / stirrup weight from the stored 3D centerline.
+   *  One row per leg. The count is the number of stations actually
+   *  placed (end-zone spacing, then middle spacing) — the same list the
+   *  3D view draws, not a ceil() estimate with an extra "closing" tie.
+   *  Cutting length is the path: straight legs + bend arcs at the
+   *  IS 2502 pin radius + hook tails. A cross-tie wraps each
+   *  longitudinal bar (arc around the bar, tail into the core) instead
+   *  of a straight line between centres plus a lump hook. */
   function tieWeight(column) {
     const ColumnModel = global.App.ColumnModel;
-    ColumnModel.normalizeTies(column);
-    const cover = column.geometry.clearCover || 40;
-    const heightMm = column.geometry.height || 0;
-    const outline = Geometry.buildOutline(column);
-    const { bars } = Geometry.resolveBars(column);
-    const seismic135 = DevLap.isIndianCode(column.designCode) && column.designCode.includes('13920');
+    const RebarPath = global.App.RebarPath;
+    ColumnModel.normalizeReinforcement(column);
+    const model = RebarPath.ensure(column);
 
     const rows = [];
-    const warnings = [];
+    const warnings = model.warnings.slice();
     let totalKg = 0;
-    let grandTieCount = 0; // for the compatibility summary block below
 
     column.ties.forEach((config, configIdx) => {
       const tieDia = config.diameter || 8;
-      const endZone = config.endZoneLength || 750;
-      const spacingEnd = Math.max(25, config.spacingEnd || 100);
-      const spacingMiddle = Math.max(25, config.spacingMiddle || 150);
-      const hookAngle = seismic135 ? 135 : (config.hook || 90);
-      const hookLen = DevLap.hookLength(tieDia, hookAngle);
+      const hookAngle = config.hook || 135;
       const unitWt = unitWeightKgPerM(tieDia);
-
-      const middleZone = Math.max(0, heightMm - 2 * endZone);
-      const endTies = Math.ceil((Math.min(endZone, heightMm / 2) / spacingEnd)) * 2;
-      const middleTies = Math.ceil(middleZone / spacingMiddle);
-      const tieCount = Math.max(1, endTies + middleTies + 1); // +1 for the closing tie
-      grandTieCount += tieCount;
-
       (config.legs || []).forEach((leg) => {
-        if (leg.role === 'main') {
-          const depth = Geometry.safeDepth(outline, cover + tieDia / 2);
-          let ringLengthMm, cuttingLengthMm;
-          if (outline.isCircle) {
-            ringLengthMm = 2 * Math.PI * Math.max(0, outline.circle.r - depth);
-            cuttingLengthMm = ringLengthMm + 2 * hookLen;
-          } else {
-            ringLengthMm = Geometry.perimeter(Geometry.offsetPolygon(outline.vertices, depth));
-            const corners = outline.vertices.length;
-            cuttingLengthMm = ringLengthMm - corners * DevLap.bendDeduction(tieDia, 90) + 2 * hookLen;
-          }
-          const weightPerTieKg = unitWt * (cuttingLengthMm / 1000);
-          const totalLegKg = weightPerTieKg * tieCount;
-          totalKg += totalLegKg;
-          rows.push({
-            configIndex: configIdx, legId: leg.id, kind: 'main', diameter: tieDia, hookAngle,
-            tieCount, ringLengthMm: Math.round(ringLengthMm), cuttingLengthMm: Math.round(cuttingLengthMm),
-            unitWeightKgPerM: unitWt, weightPerTieKg, totalKg: totalLegKg,
-            note: `Main perimeter hoop — cutting length = ring perimeter − bend deduction at each corner + two ${hookAngle}° hooks.`,
-          });
-        } else if (leg.role === 'cross') {
-          const a = Geometry.resolveTieAnchor(bars, leg.anchorA);
-          const b = Geometry.resolveTieAnchor(bars, leg.anchorB);
-          if (!a || !b) {
-            warnings.push(`Cross-tie leg (config ${configIdx + 1}) references a bar that no longer exists — skipped. Re-pick its two anchor bars.`);
-            return;
-          }
-          const spanMm = Geometry.dist(a, b);
-          const cuttingLengthMm = spanMm + 2 * hookLen; // straight leg + two hooks, see header
-          const weightPerTieKg = unitWt * (cuttingLengthMm / 1000);
-          const totalLegKg = weightPerTieKg * tieCount;
-          totalKg += totalLegKg;
-          rows.push({
-            configIndex: configIdx, legId: leg.id, kind: 'cross', diameter: tieDia, hookAngle,
-            tieCount, ringLengthMm: null, cuttingLengthMm: Math.round(cuttingLengthMm),
-            unitWeightKgPerM: unitWt, weightPerTieKg, totalKg: totalLegKg,
-            note: `Cross-tie — straight leg between two restrained bars (${Math.round(spanMm)}mm span) + two ${hookAngle}° hooks. No Z-offset modeled.`,
-          });
-        }
+        const pieces = model.pieces.filter((p) => p.legId === leg.id && p.configIndex === configIdx);
+        if (!pieces.length) return;
+        const p0 = pieces[0];
+        const cuttingLengthMm = p0.lengthMm;
+        const tieCount = pieces.length;
+        const weightPerTieKg = unitWt * (cuttingLengthMm / 1000);
+        const totalLegKg = weightPerTieKg * tieCount;
+        totalKg += totalLegKg;
+        const hookBits = (p0.hooks || []).map((h) => `${Math.round(h.arcMm)} mm arc + ${Math.round(h.tailMm)} mm tail`).join(', ');
+        const radius = p0.bend ? Math.round(p0.bend.centerline) : null;
+        rows.push({
+          configIndex: configIdx, legId: leg.id, kind: leg.role === 'main' ? 'main' : 'cross',
+          diameter: tieDia, hookAngle, tieCount,
+          ringLengthMm: leg.role === 'main' ? Math.round(p0.straightMm + p0.arcMm - (p0.hooks || []).reduce((s, h) => s + h.arcMm + h.tailMm, 0)) : null,
+          cuttingLengthMm: Math.round(cuttingLengthMm),
+          straightMm: Math.round(p0.straightMm), arcMm: Math.round(p0.arcMm),
+          unitWeightKgPerM: unitWt, weightPerTieKg, totalKg: totalLegKg,
+          note: leg.role === 'main'
+            ? `Main tie centerline ${Math.round(cuttingLengthMm)} mm (straights ${Math.round(p0.straightMm)} + arcs ${Math.round(p0.arcMm)}). Pin radius ${p0.bend.factor}φ, centerline bend r=${radius} mm. Hooks: ${hookBits}.`
+            : `Cross-tie centerline ${Math.round(cuttingLengthMm)} mm. Each end wraps its bar at r=${radius} mm and turns ${hookAngle}° into the core (${hookBits}). Straight leg is between the tangent points, not centre-to-centre plus a lump hook.`,
+        });
       });
     });
 
-    // Compatibility summary for any caller still reading the old
-    // single-tie shape — the FIRST main leg's numbers, so an old chart
-    // still shows something sane rather than undefined, while everything
-    // that's been updated reads `rows` for the full picture.
     const firstMain = rows.find((r) => r.kind === 'main') || rows[0] || {};
     return {
       rows, totalKg, warnings,
       tieDia: firstMain.diameter, tieCount: firstMain.tieCount, hookAngle: firstMain.hookAngle,
       ringLengthMm: firstMain.ringLengthMm, cuttingLengthMm: firstMain.cuttingLengthMm,
       weightPerTieKg: firstMain.weightPerTieKg,
-      note: rows.length > 1
-        ? `${rows.length} tie leg types (main + cross-ties) across ${column.ties.length} configuration(s) — see the full breakdown table.`
-        : `Cutting length = ring perimeter − bend deduction at each corner + two ${firstMain.hookAngle || 90}° hooks.`,
+      note: rows.length
+        ? `Cutting length is the stored 3D path (IS 2502 bend arcs + hook tails), placed at every real tie station.`
+        : 'No tie path could be built.',
     };
   }
 
@@ -412,26 +378,28 @@
 
     const rows = longSteel.rows.map((r, i) => ({
       mark: i + 1,
-      shape: 'Straight (+ lap)',
+      shape: r.endTop === 'lap-crank' ? 'Straight + 1:6 crank + lap' : (r.endTop === 'lap' ? 'Straight + lap' : 'Straight'),
       diameter: r.diameter,
       nos: r.count,
       cuttingLengthMm: Math.round(r.lengthM * 1000),
       unitWeightKgPerM: r.unitWeightKgPerM,
       weightPerBarKg: r.weightPerBarKg,
       totalKg: r.totalKg,
-      detail: `${column.geometry.floorHeight || column.geometry.height}mm floor height + ${r.lapLengthMm}mm lap`,
+      detail: r.endTop === 'straight'
+        ? `${Math.round(r.lengthM * 1000)} mm cut at floor level`
+        : `${r.floorHeightM * 1000} mm floor height + ${r.lapLengthMm} mm lap${r.endTop === 'lap-crank' ? ' + 1:6 crank' : ''}`,
     }));
 
     rows.push(...ties.rows.map((r, i) => ({
       mark: longSteel.rows.length + 1 + i,
-      shape: r.kind === 'main' ? `Rect./Circ. tie, ${r.hookAngle}° hooks` : `Cross-tie, ${r.hookAngle}° hooks`,
+      shape: r.kind === 'main' ? `Tie, ${r.hookAngle}° hooks` : `Cross-tie, ${r.hookAngle}° hooks`,
       diameter: r.diameter,
       nos: r.tieCount,
       cuttingLengthMm: r.cuttingLengthMm,
       unitWeightKgPerM: r.unitWeightKgPerM,
       weightPerBarKg: r.weightPerTieKg,
       totalKg: r.totalKg,
-      detail: r.kind === 'main' ? `ring ${r.ringLengthMm}mm − bends + hooks` : r.note,
+      detail: r.note,
     })));
 
     return {

@@ -17,6 +17,22 @@
   const { ColumnTypes, CONCRETE_GRADES, STEEL_GRADES, DESIGN_CODES, BAR_DIAMETERS } = global.App;
 
   const root = () => document.getElementById('properties-body');
+  const panelTitle = () => document.querySelector('#panel-right .panel-title');
+
+  /** Active Cross-Section sub-workstation. Controls which property group
+   *  is shown in the right panel. Dummy sections (member, detailing) still
+   *  switch the panel so the chrome feels complete. */
+  let activeWs = 'geometry';
+
+  const WS_TITLES = {
+    geometry: 'Geometry',
+    materials: 'Materials',
+    longitudinal: 'Longitudinal Bars',
+    ties: 'Ties / Stirrups',
+    identity: 'Identity',
+    member: 'Member Data',
+    detailing: 'Detailing Rules',
+  };
 
   // ---- cross-tie anchor helpers -----------------------------------------
   // A resolved bar (from Geometry.resolveBars) is identified by
@@ -111,16 +127,114 @@
     return `<div class="field"><label for="${id}">${label}</label><select id="${id}" data-bind="${bindKey}">${opts}</select></div>`;
   }
 
+  function setPanelTitle(ws) {
+    const title = panelTitle();
+    if (title) title.textContent = WS_TITLES[ws] || 'Properties';
+  }
+
+  function dummySection(title, lines) {
+    return `
+      <div class="panel-section">
+        <div class="section-collapse"><h4>${title}</h4></div>
+        <div class="notice">${infoIcon()}<span>Placeholder — fields below are not wired yet.</span></div>
+        ${lines.map((line) => `<div class="field-hint" style="margin-top:8px;">• ${line}</div>`).join('')}
+      </div>`;
+  }
+
+  function renderSection(col, resolvedBars, ws) {
+    const typeOptions = Object.keys(ColumnTypes).map((key) => ({ value: key, text: ColumnTypes[key].label }));
+    const geoSchema = ColumnTypes[col.type];
+
+    if (ws === 'geometry') {
+      return `
+        <div class="panel-section">
+          <div class="section-collapse"><h4>Geometry</h4></div>
+          ${fieldSelect('Column Type', col.type, typeOptions, 'type')}
+          ${geoSchema.fields.map((f) => fieldNumber(f.label, col.geometry[f.key], f.unit, null, { min: f.min, step: f.step, bindKey: 'geometry.' + f.key })).join('')}
+          ${global.App.COMMON_FIELDS.map((f) => fieldNumber(f.label, col.geometry[f.key], f.unit, null, { min: f.min, step: f.step, bindKey: 'geometry.' + f.key })).join('')}
+          ${geoSchema.note ? `<div class="notice">${infoIcon()}<span>${geoSchema.note}</span></div>` : ''}
+        </div>`;
+    }
+
+    if (ws === 'materials') {
+      return `
+        <div class="panel-section">
+          <div class="section-collapse"><h4>Materials</h4></div>
+          ${fieldSelect('Concrete Grade', col.concreteGrade, CONCRETE_GRADES, 'concreteGrade')}
+          ${fieldSelect('Steel Grade', col.steelGrade, STEEL_GRADES, 'steelGrade')}
+        </div>`;
+    }
+
+    if (ws === 'longitudinal') {
+      return `
+        <div class="panel-section">
+          <div class="section-collapse"><h4>Longitudinal Bars</h4></div>
+          <div id="bar-groups">${col.bars.map((b, i) => barGroupRow(b, i)).join('')}</div>
+          <button class="btn btn-block" id="btn-add-bar" style="margin-top:6px;">+ Add Bar Group</button>
+          <div class="field-hint" style="margin-top:6px;">Drag bars directly on the drawing to override these positions — see the Placement Tools dock on the canvas.</div>
+        </div>`;
+    }
+
+    if (ws === 'ties') {
+      return `
+        <div class="panel-section">
+          <div class="section-collapse"><h4>Ties / Stirrups</h4></div>
+          <div class="field-hint" style="margin-bottom:8px;">Cross-ties restrain specific longitudinal bars — pick two bars on the drawing (canvas → Placement Tools → "+ Cross-Tie", always adds to Configuration 1), or add/edit them directly per configuration below.</div>
+          <div id="tie-configs">${col.ties.map((cfg, i) => tieConfigRow(cfg, i, col, resolvedBars)).join('')}</div>
+          <button class="btn btn-block" id="btn-add-tie-config" style="margin-top:6px;">+ Add Tie Configuration</button>
+        </div>`;
+    }
+
+    if (ws === 'identity') {
+      return `
+        <div class="panel-section">
+          <div class="section-collapse"><h4>Identity</h4></div>
+          ${fieldNumber('Quantity in Building', col.quantity, 'nos', null, { min: 1, step: 1, bindKey: 'quantity' })}
+          ${fieldSelect('Story / Location', col.story, [{ value: '', text: '—' }, 'Foundation', 'GF', '1F', '2F', '3F', '4F', 'Roof', 'Lift/Stair'].map(v => typeof v === 'string' ? v : v), 'story')}
+          ${fieldSelect('Design Code', col.designCode, DESIGN_CODES, 'designCode')}
+        </div>
+        <div class="panel-section">
+          <div class="section-collapse"><h4>Notes</h4></div>
+          <textarea id="col-notes" rows="3" placeholder="Engineer's remarks for the PDF report...">${col.notes || ''}</textarea>
+        </div>
+        <div class="panel-section">
+          <button class="btn btn-danger-outline btn-block" id="btn-delete-column">Delete This Column</button>
+        </div>`;
+    }
+
+    if (ws === 'member') {
+      return dummySection('Member Data', [
+        'Unsupported length (Lx / Ly)',
+        'Effective length factors (k)',
+        'End fixity / braced vs unbraced',
+        'Storey shear contribution',
+        'These will feed Load Analysis once wired.',
+      ]);
+    }
+
+    if (ws === 'detailing') {
+      return dummySection('Detailing Rules', [
+        'Max / min bar spacing overrides',
+        'Preferred lap zone policy',
+        'Hook angle defaults by code',
+        'Bundle bar rules',
+        'Congestion checks (auto later).',
+      ]);
+    }
+
+    return `<div class="panel-empty">Unknown section.</div>`;
+  }
+
   function render() {
     const col = state.getSelected();
     const el = root();
+    setPanelTitle(activeWs);
+
     if (!col) {
       el.innerHTML = `<div class="panel-empty">No column selected.<br>Choose one from the list, or create a new one.</div>`;
       return;
     }
 
-    const typeOptions = Object.keys(ColumnTypes).map((key) => ({ value: key, text: ColumnTypes[key].label }));
-    const geoSchema = ColumnTypes[col.type];
     global.App.ColumnModel.normalizeTies(col); // old saved projects may still have the single-object tie shape
     // Resolved once per render — the same effective bar list (auto layout
     // merged with any Phase 5 manual drag) the drawing and calc engine
@@ -128,53 +242,17 @@
     // bar identities, never stale ones.
     const resolvedBars = Geometry.resolveBars(col).bars;
 
-    el.innerHTML = `
-      <div class="panel-section">
-        <div class="section-collapse"><h4>Identity</h4></div>
-        ${fieldNumber('Quantity in Building', col.quantity, 'nos', null, { min: 1, step: 1, bindKey: 'quantity' })}
-        ${fieldSelect('Story / Location', col.story, [{ value: '', text: '—' }, 'Foundation', 'GF', '1F', '2F', '3F', '4F', 'Roof', 'Lift/Stair'].map(v => typeof v === 'string' ? v : v), 'story')}
-        ${fieldSelect('Design Code', col.designCode, DESIGN_CODES, 'designCode')}
-      </div>
-
-      <div class="panel-section">
-        <div class="section-collapse"><h4>Geometry</h4></div>
-        ${fieldSelect('Column Type', col.type, typeOptions, 'type')}
-        ${geoSchema.fields.map((f) => fieldNumber(f.label, col.geometry[f.key], f.unit, null, { min: f.min, step: f.step, bindKey: 'geometry.' + f.key })).join('')}
-        ${global.App.COMMON_FIELDS.map((f) => fieldNumber(f.label, col.geometry[f.key], f.unit, null, { min: f.min, step: f.step, bindKey: 'geometry.' + f.key })).join('')}
-        ${geoSchema.note ? `<div class="notice">${infoIcon()}<span>${geoSchema.note}</span></div>` : ''}
-      </div>
-
-      <div class="panel-section">
-        <div class="section-collapse"><h4>Materials</h4></div>
-        ${fieldSelect('Concrete Grade', col.concreteGrade, CONCRETE_GRADES, 'concreteGrade')}
-        ${fieldSelect('Steel Grade', col.steelGrade, STEEL_GRADES, 'steelGrade')}
-      </div>
-
-      <div class="panel-section">
-        <div class="section-collapse"><h4>Longitudinal Bars</h4></div>
-        <div id="bar-groups">${col.bars.map((b, i) => barGroupRow(b, i)).join('')}</div>
-        <button class="btn btn-block" id="btn-add-bar" style="margin-top:6px;">+ Add Bar Group</button>
-        <div class="field-hint" style="margin-top:6px;">Drag bars directly on the drawing to override these positions — see the Placement Tools dock on the canvas.</div>
-      </div>
-
-      <div class="panel-section">
-        <div class="section-collapse"><h4>Ties / Stirrups</h4></div>
-        <div class="field-hint" style="margin-bottom:8px;">Cross-ties restrain specific longitudinal bars — pick two bars on the drawing (canvas → Placement Tools → "+ Cross-Tie", always adds to Configuration 1), or add/edit them directly per configuration below.</div>
-        <div id="tie-configs">${col.ties.map((cfg, i) => tieConfigRow(cfg, i, col, resolvedBars)).join('')}</div>
-        <button class="btn btn-block" id="btn-add-tie-config" style="margin-top:6px;">+ Add Tie Configuration</button>
-      </div>
-
-      <div class="panel-section">
-        <div class="section-collapse"><h4>Notes</h4></div>
-        <textarea id="col-notes" rows="3" placeholder="Engineer's remarks for the PDF report...">${col.notes || ''}</textarea>
-      </div>
-
-      <div class="panel-section">
-        <button class="btn btn-danger-outline btn-block" id="btn-delete-column">Delete This Column</button>
-      </div>
-    `;
-
+    el.innerHTML = renderSection(col, resolvedBars, activeWs);
     bindInputs(col, resolvedBars);
+  }
+
+  function setWorkstation(ws) {
+    if (!WS_TITLES[ws]) return;
+    activeWs = ws;
+    document.querySelectorAll('.cs-ws-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.ws === ws);
+    });
+    render();
   }
 
   function infoIcon() {
@@ -491,9 +569,16 @@
     bus.on('state:selected', render);
     bus.on('state:loaded', render);
     bus.on('column:added', render);
+
+    document.querySelectorAll('.cs-ws-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setWorkstation(btn.dataset.ws));
+    });
+
+    // Keep bar in sync if main.js toggles Cross-Section visibility later
+    setPanelTitle(activeWs);
     render();
   }
 
   global.App = global.App || {};
-  global.App.PropertiesPanel = { init, render };
+  global.App.PropertiesPanel = { init, render, setWorkstation };
 })(window);

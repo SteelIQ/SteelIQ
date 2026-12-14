@@ -48,8 +48,20 @@
    * render/calc time — NOT baked coordinates, so a cross-tie stays
    * attached to "that bar" even if the column is later resized.
    */
+  function defaultBarEnds() {
+    // A story bar is straight through the floor height, cranked 1:6 at
+    // the top (so it can sit beside the bar of the lift above) and then
+    // lapped. The bottom is plain unless this is a footing dowel.
+    return { bottom: 'straight', top: 'lap-crank', crankSlope: 6, crankOffset: null };
+  }
+
   function defaultTieLeg(type) {
-    return { id: nextId(), role: 'main', shape: type === 'circular' ? 'circular' : 'rectangular' };
+    return {
+      id: nextId(), role: 'main', shape: type === 'circular' ? 'circular' : 'rectangular',
+      // Both hooks close at this vertex of the tie centerline and turn
+      // into the core. 0 is a real corner, not "whichever edge is longest".
+      hookCorner: 0, hookIntoCore: true,
+    };
   }
 
   function defaultTieConfig(type) {
@@ -84,8 +96,38 @@
       spacingEnd: old.spacingEnd || 100,
       endZoneLength: old.endZoneLength || 750,
       hook: old.hook || 135,
-      legs: [{ id: nextId(), role: 'main', shape: old.shape === 'polygon-cross' ? 'rectangular' : (old.shape || 'rectangular') }],
+      bend: old.bend || { internalRadiusFactor: null },
+      legs: [{
+        id: nextId(), role: 'main',
+        shape: old.shape === 'polygon-cross' ? 'rectangular' : (old.shape || 'rectangular'),
+        hookCorner: 0, hookIntoCore: true,
+      }],
     }];
+    return column;
+  }
+
+  /** Fills in the fabrication fields older saves don't have, without
+   *  touching a value the engineer already set. Safe to call often.
+   *  The 3D path (column.rebar3d) is NOT filled here — RebarPath.ensure()
+   *  rebuilds it from this schedule whenever the schedule changes. */
+  function normalizeReinforcement(column) {
+    normalizeTies(column);
+    (column.bars || []).forEach((g) => {
+      if (!g.ends) g.ends = defaultBarEnds();
+      else {
+        if (!g.ends.bottom) g.ends.bottom = 'straight';
+        if (!g.ends.top) g.ends.top = 'lap-crank';
+        if (!g.ends.crankSlope) g.ends.crankSlope = 6;
+        if (g.ends.crankOffset === undefined) g.ends.crankOffset = null;
+      }
+    });
+    column.ties.forEach((cfg) => {
+      if (!cfg.bend) cfg.bend = { internalRadiusFactor: null };
+      (cfg.legs || []).forEach((leg) => {
+        if (leg.hookCorner == null) leg.hookCorner = 0;
+        if (leg.hookIntoCore == null) leg.hookIntoCore = true;
+      });
+    });
     return column;
   }
 
@@ -136,6 +178,7 @@
     };
     const built = deepMerge(base, overrides);
     if (overrides.ties) built.ties = overrides.ties; // array replaces wholesale — deepMerge doesn't merge arrays element-wise
+    normalizeReinforcement(built);
     return built;
   }
 
@@ -167,6 +210,6 @@
   global.App = global.App || {};
   global.App.ColumnModel = {
     createColumn, cloneColumn, defaultGeometry, suggestName, nextId,
-    defaultTieLeg, defaultTieConfig, defaultTieConfigs, normalizeTies,
+    defaultTieLeg, defaultTieConfig, defaultTieConfigs, normalizeTies, normalizeReinforcement, defaultBarEnds,
   };
 })(window);

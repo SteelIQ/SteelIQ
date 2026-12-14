@@ -167,6 +167,53 @@
 .ws-tab.active { color: var(--text-primary); border-bottom-color: var(--accent); background: var(--bg-panel-alt); }
 .ws-tab:hover:not(.active) { color: var(--text-secondary); }
 
+/* Column module sub-workstations (below workspace tabs, Cross-Section only) */
+.cs-workstations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 6px 8px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.cs-workstations[hidden] { display: none !important; }
+.cs-ws-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+.cs-ws-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.cs-ws-btn:hover:not(.active) {
+  color: var(--text-secondary);
+  background: var(--bg-panel-alt);
+  border-color: var(--border);
+}
+.cs-ws-btn.active {
+  color: var(--text-primary);
+  background: var(--bg-panel-alt);
+  border-color: var(--border-strong);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.cs-ws-btn[data-ws="member"],
+.cs-ws-btn[data-ws="detailing"] {
+  opacity: 0.85;
+}
+
 #canvas-stage {
   flex: 1;
   position: relative;
