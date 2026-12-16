@@ -17,6 +17,12 @@
       'report': document.getElementById('report-stage'),
       '3d-view': document.getElementById('threeD-stage'),
     };
+    const csWorkstations = document.getElementById('cs-workstations');
+
+    function setCrossSectionChrome(isCs) {
+      if (csWorkstations) csWorkstations.hidden = !isCs;
+    }
+
     document.querySelectorAll('.ws-tab').forEach((tab) => {
       tab.addEventListener('click', () => {
         if (tab.dataset.locked) {
@@ -28,6 +34,7 @@
         Object.keys(stages).forEach((key) => {
           if (stages[key]) stages[key].style.display = (key === tab.dataset.tab) ? '' : 'none';
         });
+        setCrossSectionChrome(tab.dataset.tab === 'cross-section');
         if (tab.dataset.tab === 'calculations') App.CalcPanel.render();
         if (tab.dataset.tab === 'load-analysis') App.LoadAnalysisPanel.render();
         if (tab.dataset.tab === 'bbs') App.BbsPanel.render();
@@ -35,6 +42,9 @@
         if (tab.dataset.tab === '3d-view') App.ThreeDView.render();
       });
     });
+
+    // Initial state: Cross-Section is the default active tab
+    setCrossSectionChrome(true);
   }
 
   function renderRoadmap() {

@@ -21,6 +21,7 @@ require('../modules/column/columnTypes.js');
 require('../modules/column/column.js');
 require('../modules/column/geometry.js');
 require('../modules/column/devlap.js');
+require('../modules/column/rebarPath.js');
 require('../modules/column/calc.js');
 require('../modules/column/reportData.js');
 

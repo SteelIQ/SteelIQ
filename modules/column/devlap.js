@@ -61,29 +61,54 @@
     return Math.max(ld, floor);
   }
 
-  /** Extra length a hook adds beyond the bend point — commonly used BBS
-   *  practice values (bend arc + minimum straight extension), not a
-   *  precise IS 2502 bend-radius derivation. */
+  /** Legacy lump-sum hook allowance (arc + tail folded into one number).
+   *  Kept so older notes and the regression suite still have it.
+   *  Cutting length uses hookExtension() plus the real arc instead. */
   function hookLength(diaMm, angleDeg) {
     return (angleDeg === 135 ? 10 : 8) * diaMm;
   }
 
-  /** Effective hook length for a per-tie hook object (see column.js's
-   *  tie schema): an explicit `hook.length` override if the engineer
-   *  typed one in the Properties Panel, otherwise the same auto value
-   *  hookLength() always returned. Single place every consumer (drawing,
-   *  3D view, BBS weight) reads this from, so "override vs. auto" can't
-   *  drift into three different fallbacks. */
-  function effectiveHookLength(hook, diaMm) {
-    if (hook && typeof hook.length === 'number' && hook.length > 0) return hook.length;
-    return hookLength(diaMm, (hook && hook.angle) || 135);
-  }
-
-  /** Shortening at a single bend due to the neutral-axis shift —
-   *  standard BBS deduction-per-bend table. */
+  /** Legacy teaching-table deduction (1φ / 2φ / 3φ). Not used for
+   *  cutting length — see bendDeductionExact(). */
   function bendDeduction(diaMm, angleDeg) {
     const table = { 45: 1, 90: 2, 135: 3 };
     return (table[angleDeg] || 2) * diaMm;
+  }
+
+  /** Straight extension past the end of a bend — the tail, not the arc.
+   *  IS 13920: a 135° tie hook extends at least 10φ and at least 75 mm
+   *  beyond the bend, into the core. A 90° stirrup end keeps an 8φ tail
+   *  (the old lump-sum "hook length" was this tail with the arc omitted;
+   *  the arc is now its own segment on the 3D path). A 180° standard
+   *  hook's straight extension beyond the bend is 4φ (IS 2502); the
+   *  familiar 9φ / 16φ figures include the semicircle and are not used
+   *  as a tail. */
+  function hookExtension(diaMm, angleDeg, designCode) {
+    void designCode; // 135° tails are 10φ for seismic and non-seismic — a 135° hook without the core tail is the detail IS 13920 exists to reject.
+    const floor = 75;
+    if (angleDeg >= 160) return Math.max(4 * diaMm, floor);
+    if (angleDeg >= 120) return Math.max(10 * diaMm, floor);
+    return Math.max(8 * diaMm, floor);
+  }
+
+  /** How much shorter the centerline arc is than the two straight
+   *  tangents meeting at a sharp corner, for a bend of `angleDeg` at
+   *  centerline radius `radiusMm`. This is the real bend deduction.
+   *  The old bendDeduction() table (1φ/2φ/3φ) stays for callers that
+   *  still quote the teaching values; cutting length does not use it. */
+  function bendDeductionExact(radiusMm, angleDeg) {
+    const θ = angleDeg * Math.PI / 180;
+    if (!(radiusMm > 0) || θ <= 1e-4 || θ >= Math.PI - 1e-3) return 0;
+    return radiusMm * (2 * Math.tan(θ / 2) - θ);
+  }
+
+  /** IS 2502 minimum internal (pin) radius: 2φ mild steel, 3φ for
+   *  cold-worked / HYSD bars. Centerline radius is the pin plus φ/2. */
+  function bendRadii(diaMm, steelGrade) {
+    const fy = FY_BY_GRADE[steelGrade] || 500;
+    const factor = fy <= 250 ? 2 : 3;
+    const internal = factor * diaMm;
+    return { factor, internalMm: internal, centerlineMm: internal + diaMm / 2 };
   }
 
   /**
@@ -113,6 +138,7 @@
   global.App = global.App || {};
   global.App.DevLap = {
     TAU_BD_BASE, FY_BY_GRADE, gradeNumber, tauBdBase, isIndianCode,
-    developmentLength, lapLength, hookLength, effectiveHookLength, bendDeduction, noLapZoneLength, disclosureFor,
+    developmentLength, lapLength, hookLength, bendDeduction, hookExtension, bendDeductionExact, bendRadii,
+    noLapZoneLength, disclosureFor,
   };
 })(window);

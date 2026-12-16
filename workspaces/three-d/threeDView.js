@@ -6,12 +6,8 @@
  * Geometry.buildOutline() polygon used by the 2D cross-section, a steel
  * cage of longitudinal bars from Geometry.resolveBars(), and tie/stirrup
  * loops generated at real spacing (end-zone vs. middle-zone) from each
- * standalone entry in column.ties[] — same flat data model everything
- * else in the app reads, nothing new invented on the data side. Hook
- * tails are drawn per-tie from real hook data (angle, side, explicit-or-
- * -auto length, and zOrientation for which of a tie's repeated levels
- * points toward) — this view previously drew ties as plain loops with
- * no hook glyph at all.
+ * column.ties[] config — same data model everything else in the app
+ * reads, nothing new invented on the data side.
  *
  * WORLD-COORDINATE CONVENTION (read before touching any position math):
  * every mesh in this file is centered on the column's own plan centroid
@@ -38,7 +34,6 @@
   const state = global.App.state;
   const bus = global.App.bus;
   const Geometry = global.App.Geometry;
-  const DevLap = global.App.DevLap;
 
   let renderer, scene, camera, controls, columnGroup;
   let hostEl, emptyEl, emptyTextEl;
@@ -250,31 +245,11 @@
     return sampled;
   }
 
-  /** Given an edge (p0->p1) and a reference "inside" point (the section
-   *  centroid, or a cross-tie loop's own path centroid), figures out
-   *  which `sideSign` (+1/-1) makes buildHookStub's in-plane perpendicular
-   *  rotation point outward (or inward, if `inward` is true) — matching
-   *  the exact edgeDir+facing bend the 2D drawing already uses at a main
-   *  hoop's corner/an closed cross-tie's own start point, instead of an
-   *  independently-guessed direction. */
-  function edgeHookSideSign(p0, p1, refPoint, inward) {
-    const alongLen = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
-    const alongX = (p1.x - p0.x) / alongLen, alongZ = (p1.y - p0.y) / alongLen;
-    const perpX = -alongZ, perpZ = alongX; // 90° left of along — same convention buildHookStub uses internally
-    const outX = p0.x - refPoint.x, outZ = p0.y - refPoint.y;
-    const dot = perpX * outX + perpZ * outZ;
-    const wantOutward = !inward;
-    return (dot > 0) === wantOutward ? 1 : -1;
-  }
-
   /** One closed (or open, for a cross-tie) loop of small cylinder segments
-   *  between consecutive `points` (plan {x,y} mm), at height `y`. A small
-   *  sphere is dropped at every vertex — flat-capped cylinders meeting at
-   *  an angle leave a visible notch/gap at the joint otherwise, which is
-   *  what made a rectangular tie read as "4 disconnected sticks" instead
-   *  of one continuously bent bar. */
-  function buildTieLoop(THREE, points, tieDia, y, center, closed, mat) {
+   *  between consecutive `points` (plan {x,y} mm), at height `y`. */
+  function buildTieLoop(THREE, points, tieDia, y, center, closed) {
     const group = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color: 0x565b64, roughness: 0.45, metalness: 0.65 });
     const r = Math.max(2, tieDia / 2);
     const n = closed ? points.length : points.length - 1;
     for (let i = 0; i < n; i++) {
@@ -291,83 +266,7 @@
       mesh.castShadow = true;
       group.add(mesh);
     }
-    const jointCount = closed ? points.length : points.length; // every vertex, including the two open ends (a hook stub attaches there — the joint keeps that attachment visually seamless too)
-    for (let i = 0; i < jointCount; i++) {
-      const p = points[i];
-      const sphere = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), mat);
-      sphere.position.set(p.x - center.x, y, p.y - center.y);
-      sphere.castShadow = true;
-      group.add(sphere);
-    }
     return group;
-  }
-
-  /** A single hook-tail segment at one open end of a tie, in real 3D. The
-   *  bend is drawn FULLY WITHIN the tie's own horizontal plane (matching
-   *  the 2D drawing exactly — real tie hooks bend in-plane, wrapping a
-   *  corner/anchor bar, they don't kick up or down along the column's
-   *  height) using the same angle+side math the 2D view uses: `planDir`
-   *  is the leg's own outward/along direction, rotated by the hook's
-   *  `angle` and flipped by `side`. Length comes from
-   *  DevLap.effectiveHookLength so an explicit override or the auto
-   *  IS-456-derived value are both honored, same as the 2D drawing and
-   *  the BBS weight.
-   *
-   *  `hook.zOrientation` ('all' | 'top' | 'bottom') does NOT affect this
-   *  geometry at all — it only decides, at the CALLER, whether this
-   *  particular tie level draws a hook glyph in the first place, so a
-   *  tall column doesn't show an identical hook at all 80 levels when
-   *  the engineer only wants to see it called out at the top or bottom
-   *  of the column for clarity. */
-  function buildHookStub(THREE, group, basePt, planDir, sideSign, tieDia, y, center, hook, mat) {
-    if (!hook) return;
-    const hookLenMm = DevLap ? DevLap.effectiveHookLength(hook, tieDia) : tieDia * 10;
-    if (hookLenMm < 1) return;
-    const r = Math.max(2, tieDia / 2);
-    const ax = basePt.x - center.x, az = basePt.y - center.y;
-    const dirLen = Math.hypot(planDir.x, planDir.z) || 1;
-    const along = { x: planDir.x / dirLen, z: planDir.z / dirLen };
-    const perp = { x: -along.z, z: along.x }; // 90° left of `along` in-plane
-    const rad = ((180 - (hook.angle || 90)) * Math.PI) / 180;
-    const kick = {
-      x: along.x * Math.cos(rad) - (sideSign * perp.x) * Math.sin(rad),
-      z: along.z * Math.cos(rad) - (sideSign * perp.z) * Math.sin(rad),
-    };
-    const kickLen = Math.hypot(kick.x, kick.z) || 1;
-    const tip = { x: ax + (kick.x / kickLen) * hookLenMm, y, z: az + (kick.z / kickLen) * hookLenMm };
-    const len = Math.hypot(tip.x - ax, tip.z - az);
-    if (len < 1) return;
-    const geo = new THREE.CylinderGeometry(r, r, len, 8);
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set((ax + tip.x) / 2, y, (az + tip.z) / 2);
-    const dirVec = new THREE.Vector3(tip.x - ax, 0, tip.z - az).normalize();
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dirVec);
-    mesh.castShadow = true;
-    group.add(mesh);
-  }
-
-  /** Whether a hook's `zOrientation` ('all'|'top'|'bottom') says to draw
-   *  its glyph at this particular tie level. `levels` is the tie's full
-   *  sorted list of Y-levels along the height (see tieLevels) — 'top' is
-   *  the LAST one (closest to the column's top), 'bottom' the FIRST. */
-  function hookVisibleAtLevel(hook, y, levels) {
-    const z = (hook && hook.zOrientation) || 'all';
-    if (z === 'all') return true;
-    if (!levels.length) return true;
-    if (z === 'top') return y === levels[levels.length - 1];
-    if (z === 'bottom') return y === levels[0];
-    return true;
-  }
-
-  const tieMaterialCache = new Map();
-  function tieMaterial(THREE, colorOverride) {
-    const key = colorOverride || '__default';
-    if (tieMaterialCache.has(key)) return tieMaterialCache.get(key);
-    const mat = new THREE.MeshStandardMaterial(colorOverride
-      ? { color: colorOverride, roughness: 0.45, metalness: 0.65 }
-      : { color: 0x565b64, roughness: 0.45, metalness: 0.65 });
-    tieMaterialCache.set(key, mat);
-    return mat;
   }
 
   function buildTies(column, outline, center, height) {
@@ -379,69 +278,31 @@
 
     const cover = column.geometry.clearCover || 40;
     const resolved = Geometry.resolveBars(column);
-    tieMaterialCache.clear();
 
-    column.ties.forEach((tie) => {
-      const levels = tieLevels(height, tie);
-      const mat = tieMaterial(THREE, tie.color);
+    column.ties.forEach((cfg) => {
+      const inset = Geometry.insetShapeForGroup(outline, cover + cfg.diameter / 2);
+      const ring = inset.isCircle
+        ? Array.from({ length: 48 }, (_, i) => {
+            const a = (i / 48) * Math.PI * 2;
+            return { x: inset.circle.cx + Math.cos(a) * inset.circle.r, y: inset.circle.cy + Math.sin(a) * inset.circle.r };
+          })
+        : inset.vertices;
 
-      if (tie.role === 'main') {
-        const inset = Geometry.insetShapeForGroup(outline, cover + tie.diameter / 2);
-        const ring = inset.isCircle
-          ? Array.from({ length: 48 }, (_, i) => {
-              const a = (i / 48) * Math.PI * 2;
-              return { x: inset.circle.cx + Math.cos(a) * inset.circle.r, y: inset.circle.cy + Math.sin(a) * inset.circle.r };
-            })
-          : inset.vertices;
-        const hook = (tie.hooks && tie.hooks[0]) || null;
-        const inward = hook && hook.side === 'inward';
-
-        levels.forEach((y) => {
-          group.add(buildTieLoop(THREE, ring, tie.diameter, y, center, true, mat));
-          if (hook && ring.length && hookVisibleAtLevel(hook, y, levels)) {
-            const p0 = ring[0], p1 = ring[1] || ring[0];
-            const sideSign = edgeHookSideSign(p0, p1, center, inward);
-            buildHookStub(THREE, group, p0, { x: p1.x - p0.x, z: p1.y - p0.y }, sideSign, tie.diameter, y, center, hook, mat);
+      const levels = tieLevels(height, cfg);
+      levels.forEach((y) => {
+        (cfg.legs || []).forEach((leg) => {
+          if (leg.role === 'main') {
+            group.add(buildTieLoop(THREE, ring, cfg.diameter, y, center, true));
+          } else if (leg.role === 'cross') {
+            const anchors = leg.anchors || [leg.anchorA, leg.anchorB].filter(Boolean);
+            if (anchors.length === 2) {
+              const a = Geometry.resolveTieAnchor(resolved.bars, anchors[0]);
+              const b = Geometry.resolveTieAnchor(resolved.bars, anchors[1]);
+              if (a && b) group.add(buildTieLoop(THREE, [a, b], cfg.diameter, y, center, false));
+            }
           }
         });
-      } else if (tie.role === 'cross') {
-        const { points, allResolved } = Geometry.resolveTiePath(resolved.bars, tie.path);
-        if (!allResolved || points.length < 2) return; // stale — calc.js's check list already flags it
-
-        if (tie.closed && points.length >= 3) {
-          const hook = (tie.hooks && tie.hooks[0]) || null;
-          const inward = hook && hook.side === 'inward';
-          const pathCentroid = points.reduce((acc, p) => ({ x: acc.x + p.x / points.length, y: acc.y + p.y / points.length }), { x: 0, y: 0 });
-          levels.forEach((y) => {
-            group.add(buildTieLoop(THREE, points, tie.diameter, y, center, true, mat));
-            if (hook && hookVisibleAtLevel(hook, y, levels)) {
-              const p0 = points[0], p1 = points[1];
-              const sideSign = edgeHookSideSign(p0, p1, pathCentroid, inward);
-              buildHookStub(THREE, group, p0, { x: p1.x - p0.x, z: p1.y - p0.y }, sideSign, tie.diameter, y, center, hook, mat);
-            }
-          });
-        } else {
-          const hookA = (tie.hooks || []).find((h) => h.end === 'A');
-          const hookB = (tie.hooks || []).find((h) => h.end === 'B');
-
-          levels.forEach((y) => {
-            group.add(buildTieLoop(THREE, points, tie.diameter, y, center, false, mat));
-
-            if (hookVisibleAtLevel(hookA, y, levels)) {
-              const first = points[0], second = points[1];
-              const alongA = { x: first.x - second.x, z: first.y - second.y };
-              const sideSignA = (hookA && hookA.side === 'right') ? -1 : 1;
-              buildHookStub(THREE, group, first, alongA, sideSignA, tie.diameter, y, center, hookA, mat);
-            }
-            if (hookVisibleAtLevel(hookB, y, levels)) {
-              const last = points[points.length - 1], secondLast = points[points.length - 2];
-              const alongB = { x: last.x - secondLast.x, z: last.y - secondLast.y };
-              const sideSignB = (hookB && hookB.side === 'right') ? -1 : 1;
-              buildHookStub(THREE, group, last, alongB, sideSignB, tie.diameter, y, center, hookB, mat);
-            }
-          });
-        }
-      }
+      });
     });
     return group;
   }
