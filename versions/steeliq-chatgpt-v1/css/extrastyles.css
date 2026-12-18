@@ -1,0 +1,57 @@
+.interaction-diagram-svg {
+    display: block;
+    width: 100%;
+    min-height: 390px;
+    overflow: visible;
+}
+
+.interaction-grid {
+    stroke: var(--border);
+    stroke-width: 1;
+    opacity: 0.45;
+}
+
+.interaction-axis {
+    stroke: var(--text-muted);
+    stroke-width: 1.2;
+}
+
+.interaction-axis-label {
+    fill: var(--text-secondary);
+    font-size: 11px;
+    font-family: var(--font-mono);
+}
+
+.interaction-capacity {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2.2;
+}
+
+.interaction-capacity-negative {
+    stroke-dasharray: 5 3;
+}
+
+.interaction-load {
+    fill: var(--text-primary);
+    stroke: var(--bg-panel);
+    stroke-width: 1.5;
+    cursor: pointer;
+}
+
+.interaction-load.governing {
+    stroke: var(--danger);
+    stroke-width: 2;
+}
+
+.interaction-governing-label {
+    fill: var(--text-primary);
+    font-size: 10px;
+    font-family: var(--font-mono);
+}
+
+.interaction-legend-text {
+    fill: var(--text-secondary);
+    font-size: 10px;
+    font-family: var(--font-mono);
+}
