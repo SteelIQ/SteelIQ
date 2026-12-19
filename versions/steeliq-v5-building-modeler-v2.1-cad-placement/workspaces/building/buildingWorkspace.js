@@ -1,0 +1,846 @@
+/**
+ * BuildingWorkspace — physical-first building model authoring and derived
+ * analytical representation, using the interactive Three.js viewport.
+ */
+(function (global) {
+  'use strict';
+
+  const App = global.App;
+  const state = App.state;
+  const Model = App.BuildingModel;
+  const Placement = App.BuildingPlacement;
+  let activeTool = 'select';
+  let activeWorkplaneId = null;
+  let placementPoints = [];
+  let snapGrid = true;
+  let snapNodes = true;
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const fmt = (value) => Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 1 });
+
+  function currentModel() { return state.buildingModel; }
+  function gridById(axis, id) { return currentModel().grids[axis].find((g) => g.id === id); }
+  function storeyById(id) { return currentModel().storeys.find((s) => s.id === id); }
+
+  function field(label, name, value, type, options, full) {
+    const control = type === 'select'
+      ? `<select name="${esc(name)}" required>${(options || []).map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(value) ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`
+      : `<input name="${esc(name)}" type="${type || 'text'}" value="${esc(value)}" ${type === 'number' ? 'step="any"' : ''} required>`;
+    return `<div class="field ${full ? 'full' : ''}"><label>${esc(label)}</label>${control}</div>`;
+  }
+
+  function options(items, valueKey, labelFn) {
+    return (items || []).map((item) => ({ value: item[valueKey || 'id'], label: labelFn(item) }));
+  }
+
+  function openDialog(title, fields, onSubmit) {
+    $('building-dialog-title').textContent = title;
+    $('building-dialog-body').innerHTML = fields;
+    $('building-dialog-backdrop').hidden = false;
+    const form = $('building-dialog-form');
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const data = Object.fromEntries(new FormData(form).entries());
+      try {
+        onSubmit(data);
+        closeDialog();
+      } catch (error) {
+        App.Toast.show(error.message || 'Could not update building model.', { danger: true });
+      }
+    };
+    const first = $('building-dialog-body').querySelector('input,select');
+    if (first) first.focus();
+  }
+
+  function closeDialog() {
+    $('building-dialog-backdrop').hidden = true;
+    $('building-dialog-form').onsubmit = null;
+  }
+
+  function openAddGrid() {
+    const m = currentModel();
+    openDialog('Add grid line',
+      field('Axis', 'axis', 'x', 'select', [{ value: 'x', label: 'X axis' }, { value: 'y', label: 'Y axis' }]) +
+      field('Grid label', 'label', '', 'text') +
+      field('Position', 'position', 12000, 'number') +
+      '<div class="building-prop-note full">Position is measured from the global origin in millimetres. Existing grids are retained.</div>',
+      (data) => {
+        const axis = data.axis;
+        const position = Number(data.position);
+        if (m.grids[axis].some((g) => g.label.toLowerCase() === data.label.trim().toLowerCase())) throw new Error(`Grid ${data.label} already exists on ${axis.toUpperCase()} axis.`);
+        if (m.grids[axis].some((g) => Math.abs(Number(g.position) - position) < 0.001)) throw new Error('A grid already exists at this position.');
+        const grid = Model.createGrid(axis, data.label, position);
+        state.updateBuildingModel((model) => {
+          model.grids[axis].push(grid);
+          model.grids[axis].sort((a, b) => Number(a.position) - Number(b.position));
+        });
+        App.Toast.show(`${axis.toUpperCase()} grid ${grid.label} added`);
+      });
+  }
+
+  function openAddStorey() {
+    openDialog('Add storey',
+      field('Storey name', 'name', 'Second Floor', 'text') +
+      field('Short label', 'shortName', 'SF', 'text') +
+      field('Elevation', 'elevation', 6000, 'number') +
+      '<div class="building-prop-note full">Storey elevations are absolute global Z coordinates in millimetres.</div>',
+      (data) => {
+        const elevation = Number(data.elevation);
+        if (currentModel().storeys.some((s) => Math.abs(Number(s.elevation) - elevation) < 0.001)) throw new Error('A storey already exists at this elevation.');
+        const level = Model.createStorey(data.name, elevation, data.shortName);
+        state.updateBuildingModel((model) => {
+          model.storeys.push(level);
+          model.storeys.sort((a, b) => Number(a.elevation) - Number(b.elevation));
+        });
+        App.Toast.show(`${level.shortName} storey added`);
+      });
+  }
+
+  function openEditGrid(axis, id) {
+    const grid = gridById(axis, id);
+    if (!grid) return;
+    openDialog(`Edit ${axis.toUpperCase()} grid ${grid.label}`,
+      field('Grid label', 'label', grid.label, 'text') +
+      field('Position (mm)', 'position', grid.position, 'number') +
+      '<div class="building-prop-note full">Dependent physical elements will move with this grid. The analytical model will be marked out of date.</div>',
+      (data) => {
+        const position = Number(data.position);
+        if (currentModel().grids[axis].some((g) => g.id !== id && (g.label.toLowerCase() === data.label.trim().toLowerCase() || Math.abs(Number(g.position) - position) < 0.001))) {
+          throw new Error('Grid label or position is already in use on this axis.');
+        }
+        state.updateBuildingModel((model) => {
+          const target = model.grids[axis].find((g) => g.id === id);
+          if (!target) return;
+          target.label = data.label.trim();
+          target.position = position;
+          model.grids[axis].sort((a, b) => Number(a.position) - Number(b.position));
+          model.physicalElements.forEach((element) => {
+            if (element.type === 'column') {
+              if (axis === 'x' && element.gridXId === id) element.x = position;
+              if (axis === 'y' && element.gridYId === id) element.y = position;
+            } else if (element.type === 'beam') {
+              [['start', 'startGrid'], ['end', 'endGrid']].forEach(([pointKey, refKey]) => {
+                const ref = element[refKey];
+                if (!ref) return;
+                if (axis === 'x' && ref.xId === id) { element[pointKey].x = position; ref.x = target.label; }
+                if (axis === 'y' && ref.yId === id) { element[pointKey].y = position; ref.y = target.label; }
+              });
+            } else if (element.type === 'wall') {
+              [['start', 'startGrid'], ['end', 'endGrid']].forEach(([pointKey, refKey]) => {
+                const ref = element[refKey];
+                if (!ref) return;
+                if (axis === 'x' && ref.xId === id) { element[pointKey].x = position; ref.x = target.label; }
+                if (axis === 'y' && ref.yId === id) { element[pointKey].y = position; ref.y = target.label; }
+              });
+            } else if (element.type === 'footing') {
+              if (axis === 'x' && element.gridXId === id) element.x = position;
+              if (axis === 'y' && element.gridYId === id) element.y = position;
+            } else if (element.type === 'slab' && element.gridRefs) {
+              const refs = element.gridRefs;
+              const x1 = model.grids.x.find((g) => g.id === refs.xStartId);
+              const x2 = model.grids.x.find((g) => g.id === refs.xEndId);
+              const y1 = model.grids.y.find((g) => g.id === refs.yStartId);
+              const y2 = model.grids.y.find((g) => g.id === refs.yEndId);
+              if (x1 && x2 && y1 && y2) {
+                const xa = Math.min(x1.position, x2.position), xb = Math.max(x1.position, x2.position);
+                const ya = Math.min(y1.position, y2.position), yb = Math.max(y1.position, y2.position);
+                const z = (storeyById(element.storeyId) || { elevation: element.corners[0].z }).elevation;
+                element.corners = [{ x: xa, y: ya, z }, { x: xb, y: ya, z }, { x: xb, y: yb, z }, { x: xa, y: yb, z }];
+              }
+            }
+          });
+        });
+        App.Toast.show(`${axis.toUpperCase()} grid ${data.label.trim()} updated`);
+      });
+  }
+
+  function openEditStorey(id) {
+    const level = storeyById(id);
+    if (!level) return;
+    openDialog(`Edit storey ${level.shortName}`,
+      field('Storey name', 'name', level.name, 'text') +
+      field('Short label', 'shortName', level.shortName, 'text') +
+      field('Elevation (mm)', 'elevation', level.elevation, 'number') +
+      '<div class="building-prop-note full">Beams and slab panels referenced to this storey will follow its new elevation.</div>',
+      (data) => {
+        const elevation = Number(data.elevation);
+        if (currentModel().storeys.some((s) => s.id !== id && Math.abs(Number(s.elevation) - elevation) < 0.001)) throw new Error('Another storey already uses this elevation.');
+        state.updateBuildingModel((model) => {
+          const target = model.storeys.find((s) => s.id === id);
+          if (!target) return;
+          target.name = data.name.trim();
+          target.shortName = data.shortName.trim();
+          target.elevation = elevation;
+          model.storeys.sort((a, b) => Number(a.elevation) - Number(b.elevation));
+          model.physicalElements.forEach((element) => {
+            if (element.type === 'beam' && element.levelStoreyId === id) {
+              element.start.z = elevation; element.end.z = elevation;
+            }
+            if (element.type === 'slab' && element.storeyId === id) element.corners.forEach((corner) => { corner.z = elevation; });
+          });
+        });
+        App.Toast.show(`${data.shortName.trim()} storey updated`);
+      });
+  }
+
+  function openAddElement(type) {
+    const m = currentModel();
+    if (!m.grids.x.length || !m.grids.y.length || !m.storeys.length) {
+      App.Toast.show('Add at least one X grid, one Y grid and one storey first.', { danger: true });
+      return;
+    }
+    const xOpts = options(m.grids.x, 'id', (g) => `${g.label} · ${fmt(g.position)} mm`);
+    const yOpts = options(m.grids.y, 'id', (g) => `${g.label} · ${fmt(g.position)} mm`);
+    const levelOpts = options(m.storeys, 'id', (s) => `${s.shortName} · ${fmt(s.elevation)} mm`);
+    const firstLevel = m.storeys[0].id;
+    const upperLevel = m.storeys.find((s) => s.elevation > m.storeys[0].elevation) || m.storeys[0];
+
+    if (type === 'column') {
+      openDialog('Add physical column',
+        field('Column mark', 'name', `C${m.physicalElements.filter((e) => e.type === 'column').length + 1}`, 'text', null, true) +
+        field('X grid', 'gridXId', m.grids.x[0].id, 'select', xOpts) +
+        field('Y grid', 'gridYId', m.grids.y[0].id, 'select', yOpts) +
+        field('Base storey', 'baseStoreyId', firstLevel, 'select', levelOpts) +
+        field('Top storey', 'topStoreyId', upperLevel.id, 'select', levelOpts) +
+        field('Width (mm)', 'width', 300, 'number') +
+        field('Depth (mm)', 'depth', 450, 'number') +
+        '<div class="building-prop-note full">Column is placed at the selected grid intersection. Rotation is currently 0°; section orientation editing is available in the properties panel.</div>',
+        (data) => {
+          const gx = gridById('x', data.gridXId), gy = gridById('y', data.gridYId);
+          const base = storeyById(data.baseStoreyId), top = storeyById(data.topStoreyId);
+          if (!gx || !gy || !base || !top || top.elevation <= base.elevation) throw new Error('Choose a valid base storey and a higher top storey.');
+          if (!(Number(data.width) > 0 && Number(data.depth) > 0)) throw new Error('Column dimensions must be positive.');
+          const element = state.addBuildingElement('column', {
+            name: data.name, x: gx.position, y: gy.position, gridXId: gx.id, gridYId: gy.id,
+            baseStoreyId: base.id, topStoreyId: top.id, width: Number(data.width), depth: Number(data.depth),
+          });
+          App.Toast.show(`${element.name} added to physical model`);
+        });
+      return;
+    }
+
+    if (type === 'beam') {
+      const x0 = m.grids.x[0].id, x1 = (m.grids.x[1] || m.grids.x[0]).id;
+      const y0 = m.grids.y[0].id, y1 = (m.grids.y[1] || m.grids.y[0]).id;
+      openDialog('Add physical beam',
+        field('Beam mark', 'name', `B${m.physicalElements.filter((e) => e.type === 'beam').length + 1}`, 'text', null, true) +
+        field('Start X grid', 'startXId', x0, 'select', xOpts) +
+        field('Start Y grid', 'startYId', y0, 'select', yOpts) +
+        field('End X grid', 'endXId', x1, 'select', xOpts) +
+        field('End Y grid', 'endYId', y0, 'select', yOpts) +
+        field('Storey / level', 'levelStoreyId', upperLevel.id, 'select', levelOpts) +
+        field('Width (mm)', 'width', 230, 'number') +
+        field('Depth (mm)', 'depth', 450, 'number') +
+        '<div class="building-prop-note full">The beam is defined between two grid intersections at the selected storey elevation. Both ends become analytical nodes.</div>',
+        (data) => {
+          const sx = gridById('x', data.startXId), sy = gridById('y', data.startYId);
+          const ex = gridById('x', data.endXId), ey = gridById('y', data.endYId);
+          const level = storeyById(data.levelStoreyId);
+          if (!sx || !sy || !ex || !ey || !level) throw new Error('Choose valid beam grid and storey references.');
+          if (sx.id === ex.id && sy.id === ey.id) throw new Error('Beam start and end must be different grid intersections.');
+          if (!(Number(data.width) > 0 && Number(data.depth) > 0)) throw new Error('Beam dimensions must be positive.');
+          const element = state.addBuildingElement('beam', {
+            name: data.name, start: { x: sx.position, y: sy.position, z: level.elevation },
+            end: { x: ex.position, y: ey.position, z: level.elevation }, width: Number(data.width), depth: Number(data.depth),
+            levelStoreyId: level.id,
+            startGrid: { xId: sx.id, yId: sy.id, x: sx.label, y: sy.label }, endGrid: { xId: ex.id, yId: ey.id, x: ex.label, y: ey.label },
+          });
+          App.Toast.show(`${element.name} added to physical model`);
+        });
+      return;
+    }
+
+    const secondX = m.grids.x[1] || m.grids.x[0];
+    const secondY = m.grids.y[1] || m.grids.y[0];
+    openDialog('Add physical slab panel',
+      field('Slab mark', 'name', `S${m.physicalElements.filter((e) => e.type === 'slab').length + 1}`, 'text', null, true) +
+      field('X start', 'xStartId', m.grids.x[0].id, 'select', xOpts) +
+      field('X end', 'xEndId', secondX.id, 'select', xOpts) +
+      field('Y start', 'yStartId', m.grids.y[0].id, 'select', yOpts) +
+      field('Y end', 'yEndId', secondY.id, 'select', yOpts) +
+      field('Storey / level', 'storeyId', upperLevel.id, 'select', levelOpts) +
+      field('Thickness (mm)', 'thickness', 150, 'number') +
+      '<div class="building-prop-note full">This first version creates a rectangular slab panel from four selected grid intersections.</div>',
+      (data) => {
+        const x1 = gridById('x', data.xStartId), x2 = gridById('x', data.xEndId);
+        const y1 = gridById('y', data.yStartId), y2 = gridById('y', data.yEndId);
+        const level = storeyById(data.storeyId);
+        if (!x1 || !x2 || !y1 || !y2 || !level || x1.id === x2.id || y1.id === y2.id) throw new Error('Choose two different X grids and two different Y grids.');
+        const thickness = Number(data.thickness);
+        if (!(thickness > 0)) throw new Error('Slab thickness must be positive.');
+        const xa = Math.min(x1.position, x2.position), xb = Math.max(x1.position, x2.position);
+        const ya = Math.min(y1.position, y2.position), yb = Math.max(y1.position, y2.position);
+        const element = state.addBuildingElement('slab', {
+          name: data.name, thickness, storeyId: level.id,
+          gridRefs: { xStartId: x1.id, xEndId: x2.id, yStartId: y1.id, yEndId: y2.id },
+          corners: [
+            { x: xa, y: ya, z: level.elevation }, { x: xb, y: ya, z: level.elevation },
+            { x: xb, y: yb, z: level.elevation }, { x: xa, y: yb, z: level.elevation },
+          ],
+        });
+        App.Toast.show(`${element.name} added to physical model`);
+      });
+  }
+
+  function renderExplorer() {
+    const m = currentModel();
+    $('building-grid-tree').innerHTML = ['x', 'y'].map((axis) => {
+      const list = m.grids[axis];
+      return `<div class="building-tree-axis-label">${axis.toUpperCase()} AXIS</div>` + list.map((grid) => `
+        <button type="button" class="building-tree-row" data-grid-axis="${axis}" data-grid-id="${esc(grid.id)}">
+          <span class="tree-symbol">${axis.toUpperCase()}</span><span class="tree-name">${esc(grid.label)}</span><span class="tree-meta">${fmt(grid.position)} mm</span>
+        </button>`).join('');
+    }).join('');
+    $('building-storey-tree').innerHTML = m.storeys.map((level) => `
+      <button type="button" class="building-tree-row" data-storey-id="${esc(level.id)}">
+        <span class="tree-symbol">▤</span><span class="tree-name">${esc(level.shortName)} · ${esc(level.name)}</span><span class="tree-meta">${fmt(level.elevation)}</span>
+      </button>`).join('') || '<div class="panel-empty">No storeys defined.</div>';
+
+    const selected = m.selectedElementId;
+    $('building-element-tree').innerHTML = m.physicalElements.map((element) => `
+      <button type="button" class="building-tree-row ${selected === element.id ? 'selected' : ''}" data-element-id="${esc(element.id)}">
+        <span class="tree-symbol">${element.type === 'column' ? '▥' : element.type === 'beam' ? '━' : element.type === 'slab' ? '▱' : element.type === 'wall' ? '▤' : '▰'}</span>
+        <span class="tree-name">${esc(element.name)}</span>
+        <span class="tree-meta">${element.type}</span>
+      </button>`).join('') || '<div class="panel-empty">No members yet. Choose a placement tool and click in the 3D viewport.</div>';
+    $('building-element-count').textContent = String(m.physicalElements.length);
+  }
+
+  function renderInspector() {
+    const m = currentModel();
+    const element = m.physicalElements.find((e) => e.id === m.selectedElementId);
+    if (!element) {
+      $('building-properties-body').innerHTML = '<div class="building-property-empty">Select a physical element in the model or explorer to inspect its geometry and section dimensions.</div>';
+      return;
+    }
+    const common = `
+      <div class="building-property-title">${esc(element.name)}</div>
+      <div class="building-property-subtitle">${esc(element.type.toUpperCase())} · ID ${esc(element.id)}</div>
+      <div class="building-prop-field"><label>Element mark</label><input id="building-prop-name" value="${esc(element.name)}"></div>`;
+    let geometry = '';
+    if (element.type === 'column') {
+      const base = storeyById(element.baseStoreyId), top = storeyById(element.topStoreyId);
+      geometry = `<div class="building-prop-grid">
+        <div class="building-prop-field"><label>Width (mm)</label><input id="building-prop-width" type="number" min="1" value="${esc(element.width)}"></div>
+        <div class="building-prop-field"><label>Depth (mm)</label><input id="building-prop-depth" type="number" min="1" value="${esc(element.depth)}"></div>
+      </div><div class="building-prop-note">Grid: ${esc((gridById('x', element.gridXId) || {}).label || '—')} / ${esc((gridById('y', element.gridYId) || {}).label || '—')}<br>Levels: ${esc((base || {}).shortName || '—')} → ${esc((top || {}).shortName || '—')}<br>Position: X ${fmt(element.x)} · Y ${fmt(element.y)} mm</div>`;
+    } else if (element.type === 'beam') {
+      geometry = `<div class="building-prop-grid">
+        <div class="building-prop-field"><label>Width (mm)</label><input id="building-prop-width" type="number" min="1" value="${esc(element.width)}"></div>
+        <div class="building-prop-field"><label>Depth (mm)</label><input id="building-prop-depth" type="number" min="1" value="${esc(element.depth)}"></div>
+      </div><div class="building-prop-note">Start: (${fmt(element.start.x)}, ${fmt(element.start.y)}, ${fmt(element.start.z)})<br>End: (${fmt(element.end.x)}, ${fmt(element.end.y)}, ${fmt(element.end.z)}) mm</div>`;
+    } else if (element.type === 'slab') {
+      geometry = `<div class="building-prop-field"><label>Thickness (mm)</label><input id="building-prop-thickness" type="number" min="1" value="${esc(element.thickness)}"></div><div class="building-prop-note">${element.corners.length} corner points · Level ${esc((storeyById(element.storeyId) || {}).shortName || '—')}</div>`;
+    } else if (element.type === 'wall') {
+      const base = storeyById(element.baseStoreyId), top = storeyById(element.topStoreyId);
+      const length = Math.hypot(element.end.x - element.start.x, element.end.y - element.start.y);
+      geometry = `<div class="building-prop-field"><label>Wall thickness (mm)</label><input id="building-prop-thickness" type="number" min="1" value="${esc(element.thickness)}"></div><div class="building-prop-note">Plan length: ${fmt(length)} mm<br>Height: ${fmt((top || {}).elevation - (base || {}).elevation)} mm<br>Levels: ${esc((base || {}).shortName || '—')} → ${esc((top || {}).shortName || '—')}</div>`;
+    } else if (element.type === 'footing') {
+      geometry = `<div class="building-prop-grid"><div class="building-prop-field"><label>X width (mm)</label><input id="building-prop-widthX" type="number" min="1" value="${esc(element.widthX)}"></div><div class="building-prop-field"><label>Y width (mm)</label><input id="building-prop-widthY" type="number" min="1" value="${esc(element.widthY)}"></div></div><div class="building-prop-field"><label>Thickness (mm)</label><input id="building-prop-thickness" type="number" min="1" value="${esc(element.thickness)}"></div><div class="building-prop-note">Centre: X ${fmt(element.x)} · Y ${fmt(element.y)} mm<br>Top level: ${esc((storeyById(element.storeyId) || {}).shortName || '—')}</div>`;
+    }
+    $('building-properties-body').innerHTML = common + geometry + `
+      <div class="building-inspector-actions"><button type="button" class="btn btn-primary" id="building-prop-save">Apply</button><button type="button" class="btn btn-danger-outline" id="building-prop-delete">Delete</button></div>
+      <div class="building-prop-note">Editing physical geometry marks the analytical model stale. Generate it again before treating the analytical view as current.</div>`;
+    $('building-prop-save').addEventListener('click', () => {
+      const patch = { name: $('building-prop-name').value.trim() || element.name };
+      if (element.type === 'slab' || element.type === 'wall') patch.thickness = Number($('building-prop-thickness').value);
+      else if (element.type === 'footing') {
+        patch.widthX = Number($('building-prop-widthX').value);
+        patch.widthY = Number($('building-prop-widthY').value);
+        patch.thickness = Number($('building-prop-thickness').value);
+      } else { patch.width = Number($('building-prop-width').value); patch.depth = Number($('building-prop-depth').value); }
+      if ((patch.width != null && !(patch.width > 0)) || (patch.depth != null && !(patch.depth > 0)) || (patch.thickness != null && !(patch.thickness > 0)) || (patch.widthX != null && !(patch.widthX > 0)) || (patch.widthY != null && !(patch.widthY > 0))) {
+        App.Toast.show('Section dimensions must be positive.', { danger: true }); return;
+      }
+      state.updateBuildingModel((model) => {
+        const target = model.physicalElements.find((e) => e.id === element.id);
+        if (target) Object.assign(target, patch);
+      });
+      App.Toast.show(`${patch.name} updated`);
+    });
+    $('building-prop-delete').addEventListener('click', () => {
+      if (global.confirm(`Delete ${element.name} from the physical model?`)) {
+        state.deleteBuildingElement(element.id);
+        App.Toast.show(`${element.name} deleted`);
+      }
+    });
+  }
+
+  function renderValidation() {
+    const m = currentModel();
+    const issues = Model.validate(m);
+    const errors = issues.filter((i) => i.severity === 'error').length;
+    const warnings = issues.filter((i) => i.severity === 'warning').length;
+    const current = m.analytical.status === 'current' && m.analytical.sourceRevision === m.revision;
+    $('building-analysis-state').textContent = current ? 'Current' : (m.analytical.status === 'stale' ? 'Out of date' : 'Not generated');
+    $('building-analysis-state').className = current ? 'badge-ok' : 'badge-neutral';
+    $('building-model-status').textContent = current ? 'Analytical model current' : (m.analytical.status === 'stale' ? 'Analytical model out of date' : 'Model not generated');
+    $('building-model-status').className = current ? 'badge-ok' : 'badge-neutral';
+    $('building-validation-summary').innerHTML = issues.length
+      ? issues.slice(0, 5).map((i) => `<div class="building-validation-item ${i.severity === 'error' ? 'error' : ''}">${esc(i.message)}</div>`).join('')
+      : '<div class="building-validation-item success">No basic geometry issues found.</div>';
+    if (errors) $('building-analysis-state').textContent += ` · ${errors} errors`;
+    $('building-analytical-counts').textContent = `${m.analytical.nodes.length} nodes · ${m.analytical.members.length} frame members · ${m.analytical.shells.length} shells · ${(m.analytical.foundations || []).length} foundations`;
+    return { issues, errors, warnings };
+  }
+
+  function projectBuilder(width, height) {
+    const m = currentModel();
+    const xs = m.grids.x.map((g) => Number(g.position));
+    const ys = m.grids.y.map((g) => Number(g.position));
+    const zs = m.storeys.map((s) => Number(s.elevation));
+    (m.physicalElements || []).forEach((el) => {
+      if (el.type === 'column') { xs.push(el.x); ys.push(el.y); }
+      if (el.type === 'beam') { xs.push(el.start.x, el.end.x); ys.push(el.start.y, el.end.y); }
+      if (el.type === 'slab') el.corners.forEach((p) => { xs.push(p.x); ys.push(p.y); });
+    });
+    const minX = Math.min(0, ...xs), maxX = Math.max(4000, ...xs);
+    const minY = Math.min(0, ...ys), maxY = Math.max(4000, ...ys);
+    const maxZ = Math.max(3000, ...zs, ...m.physicalElements.filter((e) => e.type === 'column').map((e) => (storeyById(e.topStoreyId) || {}).elevation || 0));
+    const planSpan = (maxX - minX) + (maxY - minY);
+    const verticalSpan = maxZ * 0.9 + planSpan * 0.36;
+    const k = Math.max(0.012, Math.min(0.064, (width - 170) / Math.max(planSpan * 0.72, 1), (height - 120) / Math.max(verticalSpan, 1)));
+    const cx = width / 2 + (minX + maxX - minY - maxY) * k * 0.36;
+    const baseY = height - 48 + (minX + minY) * k * 0.36;
+    const point = (p) => ({ x: cx + (Number(p.x) - Number(p.y)) * k * 0.72, y: baseY - (Number(p.x) + Number(p.y)) * k * 0.36 - Number(p.z) * k * 0.9 });
+    return { point, k, minX, maxX, minY, maxY, baseY, cx };
+  }
+
+  function polygon(points) { return points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '); }
+
+  function renderGrid(m, project) {
+    const z = Math.min(...m.storeys.map((s) => s.elevation), 0);
+    const p = project.point;
+    const parts = [];
+    m.grids.y.forEach((gy) => {
+      const a = p({ x: project.minX, y: gy.position, z });
+      const b = p({ x: project.maxX, y: gy.position, z });
+      parts.push(`<line class="building-grid-line" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>`);
+      const label = p({ x: project.minX, y: gy.position, z });
+      parts.push(`<text class="building-grid-label" x="${label.x - 16}" y="${label.y + 4}">${esc(gy.label)}</text>`);
+    });
+    m.grids.x.forEach((gx) => {
+      const a = p({ x: gx.position, y: project.minY, z });
+      const b = p({ x: gx.position, y: project.maxY, z });
+      parts.push(`<line class="building-grid-line" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>`);
+      const label = p({ x: gx.position, y: project.minY, z });
+      parts.push(`<text class="building-grid-label" x="${label.x + 5}" y="${label.y + 15}">${esc(gx.label)}</text>`);
+    });
+    return parts.join('');
+  }
+
+  function renderPhysicalElement(element, project, selected) {
+    const p = project.point, k = project.k;
+    const active = selected === element.id ? ' selected' : '';
+    if (element.type === 'column') {
+      const bottom = storeyById(element.baseStoreyId), top = storeyById(element.topStoreyId);
+      if (!bottom || !top) return '';
+      const angle = (Number(element.rotation) || 0) * Math.PI / 180;
+      const hw = Number(element.width) / 2, hd = Number(element.depth) / 2;
+      const corners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([x, y]) => ({
+        x: element.x + x * Math.cos(angle) - y * Math.sin(angle),
+        y: element.y + x * Math.sin(angle) + y * Math.cos(angle),
+      }));
+      const b = corners.map((c) => p({ x: c.x, y: c.y, z: bottom.elevation }));
+      const t = corners.map((c) => p({ x: c.x, y: c.y, z: top.elevation }));
+      const mid = p({ x: element.x, y: element.y, z: top.elevation });
+      return `<g class="building-physical column${active}" data-element-id="${esc(element.id)}">
+        <polygon class="face-main" points="${polygon([b[0], b[1], t[1], t[0]])}"/>
+        <polygon class="face-side" points="${polygon([b[1], b[2], t[2], t[1]])}"/>
+        <polygon class="face-top" points="${polygon(t)}"/>
+        <text class="building-element-label" x="${mid.x + 6}" y="${mid.y - 5}">${esc(element.name)}</text>
+      </g>`;
+    }
+    if (element.type === 'beam') {
+      const a = p(element.start), b = p(element.end);
+      const dx = b.x - a.x, dy = b.y - a.y, len = Math.max(1, Math.hypot(dx, dy));
+      const nx = -dy / len * Math.max(2.5, Number(element.width) * k * 0.22);
+      const ny = dx / len * Math.max(2.5, Number(element.width) * k * 0.22);
+      const drop = Math.max(3, Number(element.depth) * k * 0.45);
+      const a1 = { x: a.x + nx, y: a.y + ny }, b1 = { x: b.x + nx, y: b.y + ny };
+      const a2 = { x: a.x - nx, y: a.y - ny }, b2 = { x: b.x - nx, y: b.y - ny };
+      const a3 = { x: a1.x, y: a1.y + drop }, b3 = { x: b1.x, y: b1.y + drop };
+      const label = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 7 };
+      return `<g class="building-physical beam${active}" data-element-id="${esc(element.id)}">
+        <polygon class="face-side" points="${polygon([a1, b1, b3, a3])}"/><polygon class="face-top" points="${polygon([a1, b1, b2, a2])}"/>
+        <polygon class="face-main" points="${polygon([a1, b1, b3, a3])}"/><text class="building-element-label" x="${label.x}" y="${label.y}">${esc(element.name)}</text>
+      </g>`;
+    }
+    if (element.type === 'slab') {
+      const top = element.corners.map(p);
+      const bottom = element.corners.map((corner) => p({ x: corner.x, y: corner.y, z: corner.z - element.thickness }));
+      const label = p(element.corners[0]);
+      return `<g class="building-physical slab${active}" data-element-id="${esc(element.id)}">
+        <polygon class="face-side" points="${polygon([top[0], top[1], bottom[1], bottom[0]])}"/>
+        <polygon class="face-main" points="${polygon(top)}"/><text class="building-element-label" x="${label.x + 8}" y="${label.y - 8}">${esc(element.name)}</text>
+      </g>`;
+    }
+    return '';
+  }
+
+  function renderAnalytical(m, project, selected) {
+    const nodes = new Map(m.analytical.nodes.map((node) => [node.id, node]));
+    const parts = [];
+    m.analytical.shells.forEach((shell) => {
+      const points = shell.nodeIds.map((id) => nodes.get(id)).filter(Boolean).map(project.point);
+      if (points.length < 3) return;
+      const active = selected === shell.physicalElementId ? ' selected' : '';
+      parts.push(`<polygon class="building-analytical slab${active}" data-element-id="${esc(shell.physicalElementId)}" points="${polygon(points)}"/>`);
+    });
+    m.analytical.members.forEach((member) => {
+      const a = nodes.get(member.nodeIds[0]), b = nodes.get(member.nodeIds[1]);
+      if (!a || !b) return;
+      const pa = project.point(a), pb = project.point(b);
+      const active = selected === member.physicalElementId ? ' selected' : '';
+      parts.push(`<g class="building-analytical ${member.type}${active}" data-element-id="${esc(member.physicalElementId)}"><line x1="${pa.x}" y1="${pa.y}" x2="${pb.x}" y2="${pb.y}"/><text class="building-element-label" x="${(pa.x + pb.x) / 2 + 5}" y="${(pa.y + pb.y) / 2 - 5}">${esc(member.name)}</text></g>`);
+    });
+    m.analytical.nodes.forEach((node) => {
+      const pt = project.point(node);
+      const linkedSelected = selected && node.physicalElementIds.includes(selected);
+      parts.push(`<circle class="building-node ${linkedSelected ? 'selected' : ''}" cx="${pt.x}" cy="${pt.y}" r="${linkedSelected ? 5 : 3}"/>`);
+    });
+    return parts.join('');
+  }
+
+  function renderCanvas() {
+    const m = currentModel();
+    const level = storeyById(activeWorkplaneId) || m.storeys[0] || { elevation: 0 };
+    if (App.BuildingViewport) {
+      App.BuildingViewport.configure({
+        tool: activeTool,
+        workplaneStoreyId: level.id || null,
+        workplaneElevation: Number(level.elevation) || 0,
+        snapGrid,
+        snapNodes,
+        mode: m.viewMode,
+      });
+      App.BuildingViewport.render(m, {
+        mode: m.viewMode,
+        selectedElementId: m.selectedElementId,
+        tool: activeTool,
+        workplaneStoreyId: level.id || null,
+        workplaneElevation: Number(level.elevation) || 0,
+        snapGrid,
+        snapNodes,
+      });
+    }
+    $('building-empty-state').hidden = m.physicalElements.length > 0;
+    $('building-empty-stats').innerHTML = `<span>${m.grids.x.length} X grids</span><span>${m.grids.y.length} Y grids</span><span>${m.storeys.length} storeys</span>`;
+    $('building-canvas-hint').textContent = activeTool === 'select'
+      ? 'Left click: select · Middle drag: pan · Right drag: orbit · Wheel: zoom'
+      : placementHint();
+    renderCommandPrompt();
+  }
+
+  function placementHint() {
+    const command = Placement && Placement.getCommand(activeTool);
+    if (!command) return 'Select a tool to begin placing structural elements.';
+    const prompt = Placement.getPrompt(activeTool, placementPoints.length);
+    return `${command.label}: ${prompt} · ${placementPoints.length}/${command.requiredPoints} points · Backspace: undo · Esc: cancel`;
+  }
+
+  function renderCommandPrompt() {
+    const bar = $('building-command-bar');
+    if (!bar) return;
+    const command = Placement && Placement.getCommand(activeTool);
+    bar.hidden = !command;
+    if (!command) return;
+    $('building-command-name').textContent = command.label.toUpperCase();
+    $('building-command-prompt').textContent = Placement.getPrompt(activeTool, placementPoints.length);
+    $('building-command-progress').textContent = `${placementPoints.length} / ${command.requiredPoints} points`;
+    const undo = bar.querySelector('[data-building-command="undo"]');
+    if (undo) undo.disabled = placementPoints.length === 0;
+  }
+
+  function renderWorkplaneControl() {
+    const select = $('building-workplane');
+    if (!select) return;
+    const m = currentModel();
+    if (!m.storeys.some((s) => s.id === activeWorkplaneId)) activeWorkplaneId = (m.storeys[0] || {}).id || null;
+    select.innerHTML = m.storeys.slice().sort((a, b) => Number(a.elevation) - Number(b.elevation)).map((level) =>
+      `<option value="${esc(level.id)}">${esc(level.shortName)} · ${fmt(level.elevation)} mm</option>`
+    ).join('');
+    select.value = activeWorkplaneId || '';
+  }
+
+  function syncToolButtons() {
+    document.querySelectorAll('[data-building-tool]').forEach((button) => {
+      const active = button.dataset.buildingTool === activeTool;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-building-snap-toggle]').forEach((button) => {
+      const active = button.dataset.buildingSnapToggle === 'grid' ? snapGrid : snapNodes;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
+  function setTool(tool) {
+    if (!['select', 'column', 'beam', 'slab', 'wall', 'footing'].includes(tool)) return;
+    activeTool = tool;
+    placementPoints = [];
+    if (App.BuildingViewport) {
+      App.BuildingViewport.clearPending();
+      App.BuildingViewport.configure({ tool: activeTool });
+    }
+    syncToolButtons();
+    $('building-canvas-hint').textContent = activeTool === 'select'
+      ? 'Left click: select · Middle drag: pan · Right drag: orbit · Wheel: zoom'
+      : placementHint();
+    renderCommandPrompt();
+  }
+
+  function nextStorey(levelId) {
+    const level = storeyById(levelId);
+    if (!level) return null;
+    return currentModel().storeys.filter((s) => Number(s.elevation) > Number(level.elevation)).sort((a, b) => Number(a.elevation) - Number(b.elevation))[0] || null;
+  }
+
+  function gridAt(axis, position) {
+    return currentModel().grids[axis].find((grid) => Math.abs(Number(grid.position) - Number(position)) < 1);
+  }
+
+  function gridReference(point) {
+    const gx = gridAt('x', point.x), gy = gridAt('y', point.y);
+    return { gx, gy };
+  }
+
+  function undoPlacementPoint() {
+    if (!placementPoints.length) return;
+    placementPoints.pop();
+    if (App.BuildingViewport) App.BuildingViewport.setPending(placementPoints);
+    $('building-canvas-hint').textContent = placementHint();
+    renderCommandPrompt();
+  }
+
+  function cancelPlacementCommand() {
+    placementPoints = [];
+    if (App.BuildingViewport) App.BuildingViewport.clearPending();
+    setTool('select');
+  }
+
+  function placeFromViewport(point) {
+    const m = currentModel();
+    const level = storeyById(activeWorkplaneId) || m.storeys[0];
+    if (!level) { App.Toast.show('Create a storey before placing structural elements.', { danger: true }); return; }
+    const upper = nextStorey(level.id);
+    const command = Placement.getCommand(activeTool);
+    if (!command) return;
+    if ((activeTool === 'column' || activeTool === 'wall') && !upper) {
+      App.Toast.show(`Add a storey above ${level.shortName} before placing ${activeTool === 'column' ? 'columns' : 'shear walls'}.`, { danger: true });
+      return;
+    }
+
+    const picked = { x: Number(point.x), y: Number(point.y), z: Number(level.elevation) };
+    if (![picked.x, picked.y, picked.z].every(Number.isFinite)) return;
+    const candidatePoints = placementPoints.concat(picked);
+
+    if (!Placement.isComplete(activeTool, candidatePoints)) {
+      placementPoints = candidatePoints;
+      if (App.BuildingViewport) App.BuildingViewport.setPending(placementPoints);
+      $('building-canvas-hint').textContent = placementHint();
+      renderCommandPrompt();
+      return;
+    }
+
+    const points = candidatePoints.slice(0, command.requiredPoints);
+    const index = (type) => m.physicalElements.filter((element) => element.type === type).length + 1;
+    let type = activeTool;
+    let payload = null;
+
+    try {
+      if (activeTool === 'column') {
+        if (!upper) throw new Error('Add a higher storey before placing a column from this level.');
+        const refs = gridReference(points[0]);
+        payload = {
+          name: `C${index('column')}`, x: points[0].x, y: points[0].y,
+          gridXId: refs.gx ? refs.gx.id : null, gridYId: refs.gy ? refs.gy.id : null,
+          baseStoreyId: level.id, topStoreyId: upper.id, width: 300, depth: 450,
+        };
+      } else if (activeTool === 'beam') {
+        const [start, end] = points;
+        if (Math.hypot(end.x - start.x, end.y - start.y) < 1) throw new Error('Beam start and end points must be different.');
+        const startRefs = gridReference(start), endRefs = gridReference(end);
+        payload = {
+          name: `B${index('beam')}`, start, end, width: 230, depth: 450, levelStoreyId: level.id,
+          startGrid: startRefs.gx || startRefs.gy ? { xId: startRefs.gx && startRefs.gx.id, yId: startRefs.gy && startRefs.gy.id, x: startRefs.gx && startRefs.gx.label, y: startRefs.gy && startRefs.gy.label } : null,
+          endGrid: endRefs.gx || endRefs.gy ? { xId: endRefs.gx && endRefs.gx.id, yId: endRefs.gy && endRefs.gy.id, x: endRefs.gx && endRefs.gx.label, y: endRefs.gy && endRefs.gy.label } : null,
+        };
+      } else if (activeTool === 'slab') {
+        const corners = Placement.createSlabCorners(points, level.elevation);
+        payload = { name: `S${index('slab')}`, thickness: 150, storeyId: level.id, corners, gridRefs: null };
+      } else if (activeTool === 'wall') {
+        if (!upper) throw new Error('Add a higher storey before drawing a full-height shear wall.');
+        const [start, end] = points;
+        if (Math.hypot(end.x - start.x, end.y - start.y) < 1) throw new Error('Wall start and end points must be different.');
+        const startRefs = gridReference(start), endRefs = gridReference(end);
+        payload = {
+          name: `SW${index('wall')}`, start, end,
+          startGrid: startRefs.gx || startRefs.gy ? { xId: startRefs.gx && startRefs.gx.id, yId: startRefs.gy && startRefs.gy.id, x: startRefs.gx && startRefs.gx.label, y: startRefs.gy && startRefs.gy.label } : null,
+          endGrid: endRefs.gx || endRefs.gy ? { xId: endRefs.gx && endRefs.gx.id, yId: endRefs.gy && endRefs.gy.id, x: endRefs.gx && endRefs.gx.label, y: endRefs.gy && endRefs.gy.label } : null,
+          baseStoreyId: level.id, topStoreyId: upper.id, thickness: 200,
+        };
+      } else if (activeTool === 'footing') {
+        const footprint = Placement.createFootingFromCorners(points[0], points[1]);
+        const refs = gridReference(footprint);
+        payload = {
+          name: `F${index('footing')}`, ...footprint,
+          gridXId: refs.gx ? refs.gx.id : null, gridYId: refs.gy ? refs.gy.id : null,
+          thickness: 500, storeyId: level.id,
+        };
+      }
+
+      placementPoints = [];
+      if (App.BuildingViewport) App.BuildingViewport.clearPending();
+      const element = state.addBuildingElement(type, payload);
+      App.Toast.show(`${element.name} created`);
+      $('building-canvas-hint').textContent = placementHint();
+      renderCommandPrompt();
+    } catch (error) {
+      App.Toast.show(error.message || 'Could not place the element.', { danger: true });
+      // Keep already accepted points so the user can retry the current step.
+      placementPoints = candidatePoints.slice(0, -1);
+      if (App.BuildingViewport) App.BuildingViewport.setPending(placementPoints);
+      $('building-canvas-hint').textContent = placementHint();
+      renderCommandPrompt();
+    }
+  }
+
+  function render() {
+    renderExplorer();
+    renderWorkplaneControl();
+    renderInspector();
+    renderValidation();
+    renderCanvas();
+    syncToolButtons();
+    document.querySelectorAll('[data-building-view]').forEach((button) => button.classList.toggle('active', button.dataset.buildingView === currentModel().viewMode));
+    $('building-project-subtitle').textContent = `${state.project.name || 'Untitled Project'} · Global coordinates in mm`;
+  }
+
+  function selectElement(id) {
+    state.selectBuildingElement(id);
+    renderExplorer();
+    renderInspector();
+    renderCanvas();
+  }
+
+  function duplicateSelected() {
+    const source = currentModel().physicalElements.find((e) => e.id === currentModel().selectedElementId);
+    if (!source) return;
+    const copy = Model.clone(source);
+    delete copy.id;
+    copy.name = `${source.name}-copy`;
+    const duplicate = state.addBuildingElement(source.type, copy);
+    App.Toast.show(`${source.name} duplicated as ${duplicate.name}`);
+  }
+
+  function bindEvents() {
+    document.querySelectorAll('[data-building-action]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const action = button.dataset.buildingAction;
+        if (action === 'add-grid') openAddGrid();
+        else if (action === 'add-storey') openAddStorey();
+        else if (action.startsWith('add-')) setTool(action.slice(4));
+      });
+    });
+    document.querySelectorAll('[data-building-view]').forEach((button) => {
+      button.addEventListener('click', () => {
+        state.setBuildingViewMode(button.dataset.buildingView);
+        render();
+      });
+    });
+    document.querySelectorAll('[data-building-tool]').forEach((button) => {
+      button.addEventListener('click', () => setTool(button.dataset.buildingTool));
+    });
+    document.querySelectorAll('[data-building-snap-toggle]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (button.dataset.buildingSnapToggle === 'grid') snapGrid = !snapGrid;
+        else snapNodes = !snapNodes;
+        syncToolButtons();
+        renderCanvas();
+      });
+    });
+    document.querySelectorAll('[data-building-command]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (button.dataset.buildingCommand === 'undo') undoPlacementPoint();
+        else if (button.dataset.buildingCommand === 'cancel') cancelPlacementCommand();
+      });
+    });
+    document.querySelectorAll('[data-building-camera]').forEach((button) => {
+      button.addEventListener('click', () => App.BuildingViewport && App.BuildingViewport.setCameraPreset(button.dataset.buildingCamera));
+    });
+    $('building-workplane').addEventListener('change', (event) => {
+      activeWorkplaneId = event.target.value;
+      placementPoints = [];
+      if (App.BuildingViewport) App.BuildingViewport.clearPending();
+      renderCanvas();
+    });
+    $('building-generate-analytical').addEventListener('click', () => {
+      const result = renderValidation();
+      if (result.errors) {
+        App.Toast.show(`Resolve ${result.errors} geometry error(s) before generating the analytical model.`, { danger: true });
+        return;
+      }
+      const analysis = state.generateBuildingAnalytical();
+      state.setBuildingViewMode('overlay');
+      App.Toast.show(`Analytical model generated: ${analysis.nodes.length} nodes, ${analysis.members.length} frame members, ${analysis.shells.length} shells.`);
+      render();
+    });
+    $('building-fit-view').addEventListener('click', () => { if (App.BuildingViewport) App.BuildingViewport.fit(); });
+    $('building-dialog-close').addEventListener('click', closeDialog);
+    $('building-dialog-cancel').addEventListener('click', closeDialog);
+    $('building-dialog-backdrop').addEventListener('click', (event) => { if (event.target.id === 'building-dialog-backdrop') closeDialog(); });
+    $('building-element-tree').addEventListener('click', (event) => {
+      const row = event.target.closest('[data-element-id]');
+      if (row) selectElement(row.dataset.elementId);
+    });
+    $('building-grid-tree').addEventListener('click', (event) => {
+      const row = event.target.closest('[data-grid-id]');
+      if (row) openEditGrid(row.dataset.gridAxis, row.dataset.gridId);
+    });
+    $('building-storey-tree').addEventListener('click', (event) => {
+      const row = event.target.closest('[data-storey-id]');
+      if (row) openEditStorey(row.dataset.storeyId);
+    });
+    window.addEventListener('resize', () => { if (state.activeModule === 'building') renderCanvas(); });
+  }
+
+  function init() {
+    activeWorkplaneId = (currentModel().storeys[0] || {}).id || null;
+    if (App.BuildingViewport) {
+      App.BuildingViewport.init('building-canvas-host', {
+        onSelect: (id) => selectElement(id),
+        onPlace: (point) => placeFromViewport(point),
+        onHover: (point, snapKind) => {
+          $('building-coordinate-readout').textContent = `X ${fmt(point.x)} · Y ${fmt(point.y)} · Z ${fmt(point.z)} mm${snapKind ? ` · ${snapKind} snap` : ''}`;
+        },
+      });
+    }
+    bindEvents();
+    document.addEventListener('keydown', (event) => {
+      if (!document.body.classList.contains('mode-building')) return;
+      const target = event.target;
+      if (target && (/INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable)) return;
+      if (event.key === 'Escape' && activeTool !== 'select') {
+        event.preventDefault();
+        cancelPlacementCommand();
+      } else if ((event.key === 'Backspace' || event.key === 'Delete') && activeTool !== 'select' && placementPoints.length) {
+        event.preventDefault();
+        undoPlacementPoint();
+      }
+    });
+    App.bus.on('building:changed', render);
+    App.bus.on('state:changed', () => { if (state.activeModule === 'building') render(); });
+    App.bus.on('building:selected', () => { renderExplorer(); renderInspector(); renderCanvas(); });
+    App.bus.on('building:view-changed', render);
+    App.bus.on('state:loaded', render);
+    App.bus.on('state:imported', render);
+    App.bus.on('project:renamed', render);
+    render();
+  }
+
+  global.App = global.App || {};
+  global.App.BuildingWorkspace = { init, render, openAddElement, duplicateSelected, setTool, placeFromViewport, undoPlacementPoint, cancelPlacementCommand };
+})(window);
