@@ -1,0 +1,148 @@
+/**
+ * StructuralRegistry — project-wide element identity, derived measurements and
+ * geometry-based connectivity. Physical geometry remains the source of truth;
+ * registry rows are stable references, not duplicate geometry stores.
+ */
+(function (global) {
+  'use strict';
+  const EPS = 1e-3;
+  const round = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
+  const dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  const near = (a, b, tol = 2) => dist2(a, b) <= tol;
+  const point = (x, y, z) => ({ x: Number(x), y: Number(y), z: Number(z) });
+  const byId = (items, id) => (items || []).find((x) => x.id === id) || null;
+
+  function columnEnds(e, model) {
+    const a = byId(model.storeys, e.baseStoreyId), b = byId(model.storeys, e.topStoreyId);
+    return a && b ? [point(e.x, e.y, a.elevation), point(e.x, e.y, b.elevation)] : [];
+  }
+  function elementAxis(e, model) {
+    if (e.type === 'column') return columnEnds(e, model);
+    if ((e.type === 'beam' || e.type === 'wall') && e.start && e.end) return [e.start, e.end];
+    return [];
+  }
+  function sectionDimensions(e) {
+    if (e.type === 'column' || e.type === 'beam') return { width: Number(e.width) || 0, depth: Number(e.depth) || 0 };
+    if (e.type === 'wall' || e.type === 'slab' || e.type === 'footing') return { thickness: Number(e.thickness) || 0 };
+    return {};
+  }
+  function measure(e, model) {
+    const levels = model.storeys || [];
+    if (e.type === 'column') {
+      const [a, b] = columnEnds(e, model); const height = a && b ? Math.abs(b.z - a.z) : 0;
+      return { centrelineLength: height, height, planArea: (Number(e.width)||0)*(Number(e.depth)||0), volume: (Number(e.width)||0)*(Number(e.depth)||0)*height/1e9, basePoint: a, topPoint: b };
+    }
+    if (e.type === 'beam' && e.start && e.end) {
+      const c2c = dist2(e.start, e.end), width = Number(e.width)||0, depth = Number(e.depth)||0;
+      return { centrelineLength: c2c, c2c, volume: c2c*width*depth/1e9, startPoint: clonePoint(e.start), endPoint: clonePoint(e.end) };
+    }
+    if (e.type === 'wall' && e.start && e.end) {
+      const length = Math.hypot(e.end.x-e.start.x, e.end.y-e.start.y), a=byId(levels,e.baseStoreyId), b=byId(levels,e.topStoreyId), height=a&&b?Math.max(0,b.elevation-a.elevation):0;
+      return { centrelineLength:length, height, planArea:length*(Number(e.thickness)||0)/1e6, volume:length*height*(Number(e.thickness)||0)/1e9 };
+    }
+    if (e.type === 'slab' && Array.isArray(e.corners) && e.corners.length >= 3) {
+      let twice=0; for(let i=0;i<e.corners.length;i++){const a=e.corners[i],b=e.corners[(i+1)%e.corners.length];twice+=a.x*b.y-b.x*a.y;}
+      const area=Math.abs(twice)/2; return { area, areaM2:area/1e6, perimeter:e.corners.reduce((s,a,i)=>s+Math.hypot(e.corners[(i+1)%e.corners.length].x-a.x,e.corners[(i+1)%e.corners.length].y-a.y),0), volume:area*(Number(e.thickness)||0)/1e9 };
+    }
+    if (e.type === 'footing') { const area=(Number(e.widthX)||0)*(Number(e.widthY)||0); return { area, areaM2:area/1e6, volume:area*(Number(e.thickness)||0)/1e9 }; }
+    return {};
+  }
+  function clonePoint(p) { return { x:Number(p.x), y:Number(p.y), z:Number(p.z) }; }
+  function segmentPointDistance(p, a, b) {
+    const ab={x:b.x-a.x,y:b.y-a.y,z:b.z-a.z}, ap={x:p.x-a.x,y:p.y-a.y,z:p.z-a.z};
+    const den=ab.x*ab.x+ab.y*ab.y+ab.z*ab.z; const t=den?Math.max(0,Math.min(1,(ap.x*ab.x+ap.y*ab.y+ap.z*ab.z)/den)):0;
+    return dist2(p,{x:a.x+t*ab.x,y:a.y+t*ab.y,z:a.z+t*ab.z});
+  }
+  function rectangleContains(e, p) {
+    const a=(Number(e.rotation)||0)*Math.PI/180, dx=p.x-e.x,dy=p.y-e.y;
+    const x=dx*Math.cos(a)+dy*Math.sin(a), y=-dx*Math.sin(a)+dy*Math.cos(a);
+    return Math.abs(x)<=e.widthX/2+2 && Math.abs(y)<=e.widthY/2+2;
+  }
+  function detectConnections(elements, model, tolerance) {
+    const out=[]; const add=(a,b,type,at,confidence='geometric')=>{if(a.id===b.id)return; const key=[a.id,b.id].sort().join('|')+'|'+type; if(out.some(x=>x.key===key))return;out.push({id:`conn_${key.replace(/[^a-zA-Z0-9_-]/g,'_')}`,key,fromElementId:a.id,toElementId:b.id,type,location:at||null,source:'auto',confidence});};
+    for(let i=0;i<elements.length;i++) for(let j=i+1;j<elements.length;j++){
+      const a=elements[i],b=elements[j]; const aa=elementAxis(a,model),bb=elementAxis(b,model);
+      if(a.type==='beam'&&b.type==='column'||a.type==='column'&&b.type==='beam'){
+        const beam=a.type==='beam'?a:b, col=a.type==='column'?a:b, ends=elementAxis(beam,model), cends=columnEnds(col,model);
+        for(const p of ends){ if(cends.length && segmentPointDistance(p,cends[0],cends[1])<=tolerance){add(beam,col,'beam-column',p);break;} }
+      } else if(a.type==='column'&&b.type==='footing'||a.type==='footing'&&b.type==='column'){
+        const col=a.type==='column'?a:b, foot=a.type==='footing'?a:b, base=columnEnds(col,model)[0];
+        if(base && Math.abs(base.z-(byId(model.storeys,foot.storeyId)||{}).elevation)<tolerance && rectangleContains(foot,base)) add(col,foot,'column-footing',base);
+      } else if(a.type==='beam'&&b.type==='beam'){
+        for(const p of [a.start,a.end]) if(segmentPointDistance(p,b.start,b.end)<=tolerance){add(a,b,'beam-beam',p);break;}
+      } else if(a.type==='beam'&&b.type==='slab'||a.type==='slab'&&b.type==='beam'){
+        const beam=a.type==='beam'?a:b, slab=a.type==='slab'?a:b, corners=slab.corners||[];
+        if(corners.length>=3 && beam.start && beam.end && Math.abs(beam.start.z-corners[0].z)<=tolerance && Math.abs(beam.end.z-corners[0].z)<=tolerance){
+          const inside=(p)=>{let c=false;for(let k=0,l=corners.length-1;k<corners.length;l=k++){const u=corners[k],v=corners[l];if(((u.y>p.y)!==(v.y>p.y))&&(p.x<(v.x-u.x)*(p.y-u.y)/(v.y-u.y+1e-12)+u.x))c=!c;}return c;};
+          if(inside(beam.start)||inside(beam.end)||corners.some((p)=>segmentPointDistance(p,beam.start,beam.end)<=tolerance)) add(beam,slab,'beam-slab',null);
+        }
+      } else if(a.type==='column'&&b.type==='column'){
+        const x=columnEnds(a,model),y=columnEnds(b,model); if(x.length&&y.length&&near(x[1],y[0],tolerance)) add(a,b,'column-stack',x[1]);
+      } else if(a.type==='wall'&&b.type==='beam'){
+        if(aa.length&&bb.length&&Math.abs(a.start.z-b.start.z)<=tolerance && (segmentPointDistance(a.start,b.start,b.end)<=tolerance||segmentPointDistance(a.end,b.start,b.end)<=tolerance)) add(a,b,'wall-beam',null);
+      }
+    }
+    return out;
+  }
+  function rebuild(model, options={}) {
+    const tolerance=Number(options.tolerance)||10; const elements=model.physicalElements||[];
+    const columnDefinitions = Array.isArray(options.columns) ? options.columns : [];
+    const definitionById = new Map(columnDefinitions.map((column) => [column.id, column]));
+    const seen=new Set();
+    elements.forEach((e)=>{
+      if(!e.id) throw new Error('Every physical structural element must have a stable ID.');
+      if(seen.has(e.id)) throw new Error(`Duplicate structural element ID: ${e.id}`);
+      seen.add(e.id); e.structuralElementId=e.id;
+      e.designLinks=e.designLinks&&typeof e.designLinks==='object'?e.designLinks:{};
+      if (e.type !== 'column') e.designLinks.column = null;
+      else if (e.designLinks.column && !definitionById.has(e.designLinks.column)) e.designLinks.column = null;
+      if (e.type === 'column') {
+        if (!e.instanceLoads || typeof e.instanceLoads !== 'object') e.instanceLoads = { cases: [], results: null, status: 'not-calculated' };
+        if (!Array.isArray(e.instanceLoads.cases)) e.instanceLoads.cases = [];
+      }
+    });
+    model.elementRegistry=elements.map((e)=>{
+      const definition = e.type === 'column' ? definitionById.get(e.designLinks.column) : null;
+      const position = e.type === 'column' ? gridPositionName(model, e) : null;
+      return {
+        id:e.id, physicalElementId:e.id, type:e.type,
+        name: definition ? instanceName(model, definition.name, e) : e.name,
+        sourceName:e.name, positionName:position,
+        designDefinitionId:definition ? definition.id : null,
+        designTypeName:definition ? definition.name : null,
+        materialId:e.materialId||null, section:sectionDimensions(e),
+        measurements:measure(e,model), sourceRevision:Number(model.revision)||0,
+      };
+    });
+    const automatic=detectConnections(elements,model,tolerance); const manual=Array.isArray(model.manualConnections)?model.manualConnections:[];
+    const validManual=manual.filter((c)=>seen.has(c.fromElementId)&&seen.has(c.toElementId)&&c.fromElementId!==c.toElementId).map((c)=>Object.assign({},c,{source:'manual'}));
+    model.manualConnections=validManual.map((c)=>Object.assign({},c));
+    const map=new Map(); automatic.forEach((c)=>map.set(c.key,c)); validManual.forEach((c)=>map.set(c.key||[c.fromElementId,c.toElementId].sort().join('|')+'|'+c.type,c));
+    model.elementConnections=Array.from(map.values());
+    model.connectivity={status:'current',sourceRevision:Number(model.revision)||0,toleranceMm:tolerance,connectionCount:model.elementConnections.length,generatedAt:new Date().toISOString()};
+    return {elements:model.elementRegistry,connections:model.elementConnections};
+  }
+  function gridPositionName(model, element) {
+    if (!element || element.type !== 'column') return '—';
+    const grids = model.grids || { x: [], y: [] };
+    const find = (items, id, coordinate) => {
+      const exact = (items || []).find((g) => g.id === id);
+      if (exact) return exact;
+      if (!Number.isFinite(Number(coordinate))) return null;
+      return (items || []).reduce((best, grid) => {
+        const distance = Math.abs(Number(grid.position) - Number(coordinate));
+        return distance <= 1 && (!best || distance < best.distance) ? { grid, distance } : best;
+      }, null)?.grid || null;
+    };
+    const gx = find(grids.x, element.gridXId, element.x);
+    const gy = find(grids.y, element.gridYId, element.y);
+    if (!gx && !gy) return 'Ungrid';
+    return `${gx ? gx.label : '?'}${gy ? gy.label : '?'}`;
+  }
+  function instanceName(model, designName, element) {
+    return `${designName || 'Column'} - ${gridPositionName(model, element)}`;
+  }
+  function getElement(model,id){return (model.elementRegistry||[]).find((e)=>e.id===id)||null;}
+  function getConnected(model,id){return (model.elementConnections||[]).filter((c)=>c.fromElementId===id||c.toElementId===id).map((c)=>({connection:c,elementId:c.fromElementId===id?c.toElementId:c.fromElementId}));}
+  global.App=global.App||{}; global.App.StructuralRegistry={rebuild,getElement,getConnected,measure,detectConnections,gridPositionName,instanceName};
+})(window);

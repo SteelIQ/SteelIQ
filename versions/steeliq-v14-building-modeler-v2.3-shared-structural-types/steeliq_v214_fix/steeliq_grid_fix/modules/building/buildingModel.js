@@ -1,0 +1,395 @@
+/**
+ * BuildingModel — versioned, UI-independent building data model.
+ *
+ * Physical elements are the editable source geometry. The analytical model is
+ * a generated representation (nodes, frame members and shell panels) carrying
+ * physicalElementId links back to the source elements.
+ */
+(function (global) {
+  'use strict';
+
+  const SCHEMA_VERSION = 4;
+  let counter = 0;
+
+  function nextId(prefix) {
+    counter += 1;
+    return `${prefix}_${Date.now().toString(36)}_${counter.toString(36)}`;
+  }
+
+  function clone(value) { return JSON.parse(JSON.stringify(value)); }
+
+  function createDefaultModel() {
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      settings: {
+        units: 'mm',
+        coordinateSystem: 'global-xyz',
+        defaultConcrete: 'M30',
+        defaultSteel: 'Fe500',
+      },
+      grids: {
+        x: [
+          { id: 'grid-x-a', label: 'A', position: 0 },
+          { id: 'grid-x-b', label: 'B', position: 4000 },
+          { id: 'grid-x-c', label: 'C', position: 8000 },
+        ],
+        y: [
+          { id: 'grid-y-1', label: '1', position: 0 },
+          { id: 'grid-y-2', label: '2', position: 4000 },
+          { id: 'grid-y-3', label: '3', position: 8000 },
+        ],
+      },
+      storeys: [
+        { id: 'level-gf', name: 'Ground Floor', shortName: 'GF', elevation: 0 },
+        { id: 'level-ff', name: 'First Floor', shortName: 'FF', elevation: 3000 },
+      ],
+      materials: {
+        concrete: [{ id: 'mat-m30', name: 'M30', type: 'concrete', grade: 30 }],
+        reinforcement: [{ id: 'mat-fe500', name: 'Fe500', type: 'reinforcement', grade: 500 }],
+      },
+      sections: [],
+      physicalElements: [],
+      analytical: {
+        schemaVersion: SCHEMA_VERSION,
+        status: 'not-generated',
+        nodes: [],
+        members: [],
+        shells: [],
+        foundations: [],
+        generatedAt: null,
+        sourceRevision: 0,
+      },
+      selectedElementId: null,
+      viewMode: 'physical',
+      revision: 0,
+    };
+  }
+
+  function normalizeModel(input) {
+    const base = createDefaultModel();
+    const src = input && typeof input === 'object' ? input : {};
+    const model = Object.assign(base, src);
+    model.schemaVersion = SCHEMA_VERSION;
+    model.settings = Object.assign(base.settings, src.settings || {});
+    model.grids = Object.assign(base.grids, src.grids || {});
+    model.grids.x = Array.isArray(model.grids.x) ? model.grids.x : [];
+    model.grids.y = Array.isArray(model.grids.y) ? model.grids.y : [];
+    model.storeys = Array.isArray(src.storeys) ? src.storeys : base.storeys;
+    model.materials = Object.assign(base.materials, src.materials || {});
+    model.materials.concrete = Array.isArray(model.materials.concrete) ? model.materials.concrete : [];
+    model.materials.reinforcement = Array.isArray(model.materials.reinforcement) ? model.materials.reinforcement : [];
+    model.sections = Array.isArray(src.sections) ? src.sections : [];
+    model.physicalElements = Array.isArray(src.physicalElements) ? src.physicalElements : [];
+    if (global.App.StructuralTypes) model.physicalElements.forEach((element) => global.App.StructuralTypes.normalizeElement(element));
+    const analyticalSource = src.analytical && typeof src.analytical === 'object' ? src.analytical : {};
+    model.analytical = Object.assign(base.analytical, analyticalSource);
+    model.analytical.nodes = Array.isArray(model.analytical.nodes) ? model.analytical.nodes : [];
+    model.analytical.members = Array.isArray(model.analytical.members) ? model.analytical.members : [];
+    model.analytical.shells = Array.isArray(model.analytical.shells) ? model.analytical.shells : [];
+    model.analytical.foundations = Array.isArray(model.analytical.foundations) ? model.analytical.foundations : [];
+    // Older analytical snapshots predate wall/footing reference geometry.
+    // Keep the physical model, but require regeneration before using that view.
+    if (Number(analyticalSource.schemaVersion || 1) < SCHEMA_VERSION && model.physicalElements.length) {
+      model.analytical.status = model.analytical.status === 'not-generated' ? 'not-generated' : 'stale';
+    }
+    model.analytical.schemaVersion = SCHEMA_VERSION;
+    model.selectedElementId = src.selectedElementId || null;
+    model.viewMode = ['physical', 'analytical', 'overlay'].includes(src.viewMode) ? src.viewMode : 'physical';
+    model.revision = Number.isInteger(src.revision) ? src.revision : 0;
+    return model;
+  }
+
+  function createGrid(axis, label, position) {
+    const normalizedAxis = String(axis).toLowerCase();
+    if (!['x', 'y'].includes(normalizedAxis)) throw new Error('Grid axis must be X or Y.');
+    const p = Number(position);
+    if (!Number.isFinite(p)) throw new Error('Grid position must be a finite number.');
+    const cleanLabel = String(label || '').trim();
+    if (!cleanLabel) throw new Error('Grid label is required.');
+    return { id: nextId(`grid-${normalizedAxis}`), label: cleanLabel, position: p };
+  }
+
+  function createStorey(name, elevation, shortName) {
+    const e = Number(elevation);
+    if (!Number.isFinite(e)) throw new Error('Storey elevation must be a finite number.');
+    const cleanName = String(name || '').trim();
+    if (!cleanName) throw new Error('Storey name is required.');
+    return {
+      id: nextId('level'), name: cleanName,
+      shortName: String(shortName || cleanName).trim(), elevation: e,
+    };
+  }
+
+  function createElement(type, data) {
+    const allowed = ['column', 'beam', 'slab', 'wall', 'footing'];
+    if (!allowed.includes(type)) throw new Error(`Unsupported physical element type: ${type}`);
+    const src = data || {};
+    const base = {
+      id: nextId(type), type, name: String(src.name || `${type.toUpperCase()}-${Date.now().toString().slice(-4)}`),
+      materialId: src.materialId || 'mat-m30', createdAt: Date.now(),
+      designLinks: src.designLinks && typeof src.designLinks === 'object' ? clone(src.designLinks) : {},
+    };
+    let element;
+    if (type === 'column') {
+      element = Object.assign(base, {
+        x: Number(src.x), y: Number(src.y),
+        gridXId: src.gridXId || null, gridYId: src.gridYId || null,
+        baseStoreyId: src.baseStoreyId, topStoreyId: src.topStoreyId,
+        width: 300, depth: 450, rotation: Number(src.rotation || 0),
+      });
+    } else if (type === 'beam') {
+      element = Object.assign(base, {
+        start: clone(src.start), end: clone(src.end),
+        width: 230, depth: 450,
+        levelStoreyId: src.levelStoreyId || null,
+        startGrid: src.startGrid ? clone(src.startGrid) : null,
+        endGrid: src.endGrid ? clone(src.endGrid) : null,
+      });
+    } else if (type === 'wall') {
+      element = Object.assign(base, {
+        start: clone(src.start), end: clone(src.end),
+        baseStoreyId: src.baseStoreyId || null, topStoreyId: src.topStoreyId || null,
+        startGrid: src.startGrid ? clone(src.startGrid) : null,
+        endGrid: src.endGrid ? clone(src.endGrid) : null,
+        thickness: 200,
+      });
+    } else if (type === 'footing') {
+      element = Object.assign(base, {
+        x: Number(src.x), y: Number(src.y),
+        gridXId: src.gridXId || null, gridYId: src.gridYId || null,
+        widthX: 1800, widthY: 1800,
+        thickness: 500, storeyId: src.storeyId || null,
+        rotation: Number(src.rotation || 0),
+      });
+    } else {
+      element = Object.assign(base, {
+        corners: clone(src.corners || []), thickness: 150,
+        storeyId: src.storeyId || null,
+        gridRefs: src.gridRefs ? clone(src.gridRefs) : null,
+      });
+    }
+    if (global.App.StructuralTypes) {
+      const requested = src.typeDefinitionId || src.profileType || null;
+      global.App.StructuralTypes.applyToElement(element, type, requested, false);
+    }
+    // Explicit geometry supplied by placement/import wins over catalogue defaults.
+    ['width', 'depth', 'thickness', 'widthX', 'widthY', 'rotation', 'topWidthX', 'topWidthY', 'stepWidthX', 'stepWidthY', 'stepThickness', 'endWidthX', 'pileCount', 'pileDiameter'].forEach((key) => {
+      if (src[key] !== undefined && Number.isFinite(Number(src[key]))) element[key] = Number(src[key]);
+    });
+    if (src.sectionParameters && typeof src.sectionParameters === 'object') {
+      element.sectionParameters = Object.assign({}, element.sectionParameters || {}, clone(src.sectionParameters));
+    }
+    if (src.typeDefinitionId) element.typeDefinitionId = src.typeDefinitionId;
+    if (src.profileType) element.profileType = src.profileType;
+    if (src.rotation !== undefined) element.rotation = Number(src.rotation) || 0;
+    if (src.materialId) element.materialId = src.materialId;
+    // Placement geometry (notably footing corner picks) defines the actual
+    // envelope. Keep its mapped dimensions mirrored in the shared profile
+    // snapshot so quantities, viewport geometry and design modules agree.
+    if (element.sectionParameters) {
+      if (type === 'column') {
+        const p = element.sectionParameters;
+        if (src.width !== undefined || src.depth !== undefined) {
+          if (element.profileType === 'square') p.side = Number(element.width || element.depth);
+          else if (element.profileType === 'rectangle' || element.profileType === 'lshape' || element.profileType === 'tshape') { p.length = Number(element.width); p.width = Number(element.depth); }
+          else if (element.profileType === 'circular') p.diameter = Number(element.width || element.depth);
+          else if (element.profileType === 'polygon') p.circumDiameter = Number(element.width || element.depth);
+          else if (element.profileType === 'custom') { p.boundingLength = Number(element.width); p.boundingWidth = Number(element.depth); }
+        }
+      } else if (type === 'beam' && (src.width !== undefined || src.depth !== undefined)) {
+        if (element.profileType === 'rectangular') element.sectionParameters.width = Number(element.width);
+        else element.sectionParameters.flangeWidth = Number(element.width);
+        element.sectionParameters.depth = Number(element.depth);
+      } else if (type === 'slab' || type === 'wall') element.sectionParameters.thickness = Number(element.thickness);
+      else if (type === 'footing') {
+        element.sectionParameters.widthX = Number(element.widthX);
+        element.sectionParameters.widthY = Number(element.widthY);
+        element.sectionParameters.thickness = Number(element.thickness);
+      }
+    }
+    return element;
+  }
+
+  function coordinateKey(point) {
+    const round = (n) => Math.round(Number(n) * 1000) / 1000;
+    return `${round(point.x)}|${round(point.y)}|${round(point.z)}`;
+  }
+
+  function generateAnalytical(model) {
+    const nodes = [];
+    const members = [];
+    const shells = [];
+    const foundations = [];
+    const nodeByKey = new Map();
+
+    function getNode(point) {
+      const key = coordinateKey(point);
+      if (nodeByKey.has(key)) return nodeByKey.get(key).id;
+      const node = { id: nextId('node'), x: Number(point.x), y: Number(point.y), z: Number(point.z), physicalElementIds: [] };
+      nodeByKey.set(key, node);
+      nodes.push(node);
+      return node.id;
+    }
+
+    (model.physicalElements || []).forEach((element) => {
+      if (global.App.StructuralTypes && !global.App.StructuralTypes.get(element.typeDefinitionId)) {
+        issues.push({ severity: 'warning', code: 'UNKNOWN_STRUCTURAL_TYPE', elementId: element.id, message: `${element.name}: structural profile reference is missing or unknown; using the default profile for ${element.type}.` });
+      }
+      if (element.type === 'column') {
+        const bottom = (model.storeys || []).find((s) => s.id === element.baseStoreyId);
+        const top = (model.storeys || []).find((s) => s.id === element.topStoreyId);
+        if (!bottom || !top) return;
+        const startId = getNode({ x: element.x, y: element.y, z: bottom.elevation });
+        const endId = getNode({ x: element.x, y: element.y, z: top.elevation });
+        members.push({
+          id: `analytical-${element.id}`, physicalElementId: element.id,
+          type: 'column', name: element.name, nodeIds: [startId, endId],
+          section: { width: element.width, depth: element.depth, rotation: element.rotation || 0, typeDefinitionId: element.typeDefinitionId || null, profileType: element.profileType || null, parameters: clone(element.sectionParameters || {}) },
+          releases: { start: false, end: false },
+        });
+      } else if (element.type === 'beam' && element.start && element.end) {
+        const startId = getNode(element.start);
+        const endId = getNode(element.end);
+        members.push({
+          id: `analytical-${element.id}`, physicalElementId: element.id,
+          type: 'beam', name: element.name, nodeIds: [startId, endId],
+          section: { width: element.width, depth: element.depth, typeDefinitionId: element.typeDefinitionId || null, profileType: element.profileType || null, parameters: clone(element.sectionParameters || {}) },
+          releases: { start: false, end: false },
+        });
+      } else if (element.type === 'slab' && Array.isArray(element.corners) && element.corners.length >= 3) {
+        const nodeIds = element.corners.map(getNode);
+        shells.push({
+          id: `analytical-${element.id}`, physicalElementId: element.id,
+          type: 'slab', name: element.name, nodeIds,
+          section: { thickness: element.thickness, typeDefinitionId: element.typeDefinitionId || null, profileType: element.profileType || null, parameters: clone(element.sectionParameters || {}) },
+        });
+      } else if (element.type === 'wall' && element.start && element.end) {
+        const bottom = (model.storeys || []).find((s) => s.id === element.baseStoreyId);
+        const top = (model.storeys || []).find((s) => s.id === element.topStoreyId);
+        if (!bottom || !top) return;
+        const nodeIds = [
+          getNode({ x: element.start.x, y: element.start.y, z: bottom.elevation }),
+          getNode({ x: element.end.x, y: element.end.y, z: bottom.elevation }),
+          getNode({ x: element.end.x, y: element.end.y, z: top.elevation }),
+          getNode({ x: element.start.x, y: element.start.y, z: top.elevation }),
+        ];
+        shells.push({
+          id: `analytical-${element.id}`, physicalElementId: element.id,
+          type: 'wall', name: element.name, nodeIds,
+          section: { thickness: element.thickness, typeDefinitionId: element.typeDefinitionId || null, profileType: element.profileType || null, parameters: clone(element.sectionParameters || {}) },
+        });
+      } else if (element.type === 'footing') {
+        const level = (model.storeys || []).find((s) => s.id === element.storeyId);
+        if (!level) return;
+        const hx = Number(element.widthX) / 2, hy = Number(element.widthY) / 2;
+        const a = (Number(element.rotation) || 0) * Math.PI / 180;
+        const corners = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([x, y]) => ({
+          x: element.x + x * Math.cos(a) - y * Math.sin(a),
+          y: element.y + x * Math.sin(a) + y * Math.cos(a),
+          z: level.elevation,
+        }));
+        foundations.push({
+          id: `analytical-${element.id}`, physicalElementId: element.id,
+          type: 'isolated-footing', name: element.name,
+          nodeIds: corners.map(getNode),
+          section: { widthX: element.widthX, widthY: element.widthY, thickness: element.thickness, typeDefinitionId: element.typeDefinitionId || null, profileType: element.profileType || null, parameters: clone(element.sectionParameters || {}) },
+          note: 'Foundation reference geometry; not a finite-element footing mesh.',
+        });
+      }
+    });
+
+    nodes.forEach((node) => {
+      members.forEach((member) => {
+        if (member.nodeIds.includes(node.id) && !node.physicalElementIds.includes(member.physicalElementId)) {
+          node.physicalElementIds.push(member.physicalElementId);
+        }
+      });
+      shells.forEach((shell) => {
+        if (shell.nodeIds.includes(node.id) && !node.physicalElementIds.includes(shell.physicalElementId)) {
+          node.physicalElementIds.push(shell.physicalElementId);
+        }
+      });
+      foundations.forEach((foundation) => {
+        if (foundation.nodeIds.includes(node.id) && !node.physicalElementIds.includes(foundation.physicalElementId)) {
+          node.physicalElementIds.push(foundation.physicalElementId);
+        }
+      });
+    });
+
+    return {
+      schemaVersion: SCHEMA_VERSION, status: 'current', nodes, members, shells, foundations,
+      generatedAt: new Date().toISOString(), sourceRevision: model.revision || 0,
+    };
+  }
+
+  function validate(model) {
+    const issues = [];
+    const axes = ['x', 'y'];
+    axes.forEach((axis) => {
+      const grids = model.grids && Array.isArray(model.grids[axis]) ? model.grids[axis] : [];
+      const labels = new Set();
+      grids.forEach((grid) => {
+        if (labels.has(String(grid.label).toLowerCase())) issues.push({ severity: 'error', code: 'DUPLICATE_GRID_LABEL', message: `Duplicate ${axis.toUpperCase()} grid label: ${grid.label}` });
+        labels.add(String(grid.label).toLowerCase());
+      });
+      const positions = grids.map((g) => Number(g.position));
+      if (new Set(positions).size !== positions.length) issues.push({ severity: 'error', code: 'DUPLICATE_GRID_POSITION', message: `Two ${axis.toUpperCase()} grids occupy the same position.` });
+      if (grids.length < 2) issues.push({ severity: 'warning', code: 'INSUFFICIENT_GRIDS', message: `Add at least two ${axis.toUpperCase()} grids to define a building bay.` });
+    });
+
+    const storeyIds = new Set((model.storeys || []).map((s) => s.id));
+    const storeyElevations = (model.storeys || []).map((s) => Number(s.elevation));
+    if (new Set(storeyElevations).size !== storeyElevations.length) issues.push({ severity: 'error', code: 'DUPLICATE_STOREY_ELEVATION', message: 'Two storeys have the same elevation.' });
+
+    (model.physicalElements || []).forEach((element) => {
+      if (element.type === 'column') {
+        if (![element.x, element.y, element.width, element.depth].every(Number.isFinite) || element.width <= 0 || element.depth <= 0) {
+          issues.push({ severity: 'error', code: 'INVALID_COLUMN_GEOMETRY', elementId: element.id, message: `${element.name}: invalid location or section dimensions.` });
+        }
+        if (!storeyIds.has(element.baseStoreyId) || !storeyIds.has(element.topStoreyId)) {
+          issues.push({ severity: 'error', code: 'MISSING_COLUMN_LEVEL', elementId: element.id, message: `${element.name}: base or top storey is missing.` });
+        } else {
+          const bottom = model.storeys.find((s) => s.id === element.baseStoreyId);
+          const top = model.storeys.find((s) => s.id === element.topStoreyId);
+          if (top.elevation <= bottom.elevation) issues.push({ severity: 'error', code: 'INVALID_COLUMN_HEIGHT', elementId: element.id, message: `${element.name}: top elevation must be above base elevation.` });
+        }
+      } else if (element.type === 'beam') {
+        if (!element.start || !element.end || ![element.start.x, element.start.y, element.start.z, element.end.x, element.end.y, element.end.z, element.width, element.depth].every(Number.isFinite)) {
+          issues.push({ severity: 'error', code: 'INVALID_BEAM_GEOMETRY', elementId: element.id, message: `${element.name}: incomplete beam geometry.` });
+        } else if (!(Number(element.width) > 0 && Number(element.depth) > 0)) {
+          issues.push({ severity: 'error', code: 'INVALID_BEAM_SECTION', elementId: element.id, message: `${element.name}: beam width and depth must be positive.` });
+        } else if (coordinateKey(element.start) === coordinateKey(element.end)) {
+          issues.push({ severity: 'error', code: 'ZERO_LENGTH_BEAM', elementId: element.id, message: `${element.name}: start and end points are coincident.` });
+        }
+      } else if (element.type === 'slab') {
+        if (!Array.isArray(element.corners) || element.corners.length < 3 || !(Number(element.thickness) > 0)) {
+          issues.push({ severity: 'error', code: 'INVALID_SLAB_GEOMETRY', elementId: element.id, message: `${element.name}: slab needs at least three corners and positive thickness.` });
+        }
+      } else if (element.type === 'wall') {
+        const bottom = (model.storeys || []).find((s) => s.id === element.baseStoreyId);
+        const top = (model.storeys || []).find((s) => s.id === element.topStoreyId);
+        if (!element.start || !element.end || ![element.start.x, element.start.y, element.end.x, element.end.y, element.thickness].every(Number.isFinite) || !(Number(element.thickness) > 0) || !bottom || !top || top.elevation <= bottom.elevation) {
+          issues.push({ severity: 'error', code: 'INVALID_WALL_GEOMETRY', elementId: element.id, message: `${element.name}: wall needs a valid plan segment, positive thickness and ordered storey references.` });
+        } else if (Math.hypot(element.end.x - element.start.x, element.end.y - element.start.y) < 0.001) {
+          issues.push({ severity: 'error', code: 'ZERO_LENGTH_WALL', elementId: element.id, message: `${element.name}: wall start and end points are coincident.` });
+        }
+      } else if (element.type === 'footing') {
+        const level = (model.storeys || []).find((s) => s.id === element.storeyId);
+        if (![element.x, element.y, element.widthX, element.widthY, element.thickness].every(Number.isFinite) || !(element.widthX > 0 && element.widthY > 0 && element.thickness > 0) || !level) {
+          issues.push({ severity: 'error', code: 'INVALID_FOOTING_GEOMETRY', elementId: element.id, message: `${element.name}: footing needs a valid storey, location and positive dimensions.` });
+        }
+      }
+    });
+
+    if (!model.physicalElements || !model.physicalElements.length) {
+      issues.push({ severity: 'info', code: 'EMPTY_MODEL', message: 'The building model has no physical structural elements yet.' });
+    }
+    return issues;
+  }
+
+  global.App = global.App || {};
+  global.App.BuildingModel = {
+    SCHEMA_VERSION, nextId, clone, createDefaultModel, normalizeModel,
+    createGrid, createStorey, createElement, generateAnalytical, validate,
+  };
+})(window);
