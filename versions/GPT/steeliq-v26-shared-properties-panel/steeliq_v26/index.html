@@ -1,0 +1,986 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SteelIQ · Structural Engineering Workspace</title>
+
+<!-- Fonts: fail gracefully to system-ui/monospace if offline, per css/variables.css -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<link rel="stylesheet" href="css/variables.css" />
+<link rel="stylesheet" href="css/base.css" />
+<link rel="stylesheet" href="css/layout.css" />
+<link rel="stylesheet" href="css/components.css" />
+<link rel="stylesheet" href="css/extrastyles.css" />
+<link rel="stylesheet" href="css/building.css" />
+<link rel="stylesheet" href="css/beam.css" />
+<link rel="stylesheet" href="css/footing.css" />
+<link rel="stylesheet" href="css/slab.css" />
+<link rel="stylesheet" href="css/wall.css" />
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ============================== TOOLBAR ============================== -->
+  <header id="toolbar">
+    <div class="toolbar-brand">
+      <span class="mark">SI</span>
+      <span>SteelIQ</span>
+    </div>
+
+    <div class="toolbar-group">
+      <button class="tbtn" id="btn-new-column" title="New column (Ctrl+N)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+        <span id="btn-new-label">New Column</span>
+      </button>
+      <button class="tbtn tbtn-icon" id="btn-duplicate" aria-label="Duplicate selected" title="Duplicate selected (Ctrl+D)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="12" height="12" rx="1"/><path d="M4 16V5a1 1 0 0 1 1-1h11"/></svg>
+      </button>
+      <button class="tbtn tbtn-icon" id="btn-delete" aria-label="Delete selected" title="Delete selected">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M6 6l1 14a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-14"/></svg>
+      </button>
+    </div>
+
+    <div class="toolbar-group">
+      <button class="tbtn tbtn-icon" id="btn-undo" aria-label="Undo" title="Undo (Ctrl+Z)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a6 6 0 0 1 0 12h-1"/></svg>
+      </button>
+      <button class="tbtn tbtn-icon" id="btn-redo" aria-label="Redo" title="Redo (Ctrl+Y)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 14l5-5-5-5"/><path d="M20 9H9a6 6 0 0 0 0 12h1"/></svg>
+      </button>
+    </div>
+
+    <div class="toolbar-group project-actions">
+      <button class="tbtn" id="btn-new-project" title="Create a new project">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H11l2 2h4.5A2.5 2.5 0 0 1 20 9.5v8A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5z"/><path d="M12 10v6m-3-3h6"/></svg>
+        New Project
+      </button>
+      <button class="tbtn" id="btn-load-template" title="Start from a structural building template">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V8l8-4 8 4v12z"/><path d="M8 20v-6h8v6M8 9h.01M12 9h.01M16 9h.01"/></svg>
+        Load Template
+      </button>
+      <button class="tbtn" id="btn-import" title="Import project JSON">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        Import
+      </button>
+      <button class="tbtn" id="btn-export" title="Export project JSON">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15V3m0 0l4 4m-4-4L8 7"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        Export
+      </button>
+    </div>
+
+    <div class="toolbar-spacer"></div>
+
+    <div class="toolbar-group">
+      <label style="margin:0; font-size:10px;" for="select-design-code">CODE</label>
+      <select class="select-inline" id="select-design-code"></select>
+    </div>
+
+    <div class="toolbar-group">
+      <button class="tbtn tbtn-icon" id="btn-roadmap" aria-label="Roadmap and about" title="Roadmap / About">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/></svg>
+      </button>
+      <button class="tbtn tbtn-icon" id="btn-theme" aria-label="Toggle dark or light theme" title="Toggle dark / light">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- ============================== BODY ============================== -->
+  <div id="body">
+
+    <!-- Module nav rail -->
+    <nav id="nav-rail">
+      <button class="rail-btn active" data-module="column" title="Column Designer" aria-label="Column Designer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="18"/><path d="M6 21h12M6 3h12"/></svg>
+      </button>
+      <button class="rail-btn" data-module="stair" title="Staircase Designer" aria-label="Staircase Designer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 21h4v-4h4v-4h4V9h4V5h2"/><path d="M3 21h18"/></svg>
+      </button>
+      <button class="rail-btn" data-module="building" title="Building Modeler" aria-label="Building Modeler">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6M8 10h2m4 0h2M8 13h2m4 0h2"/></svg>
+      </button>
+      <div class="rail-divider"></div>
+      <button class="rail-btn" data-module="beam" title="Beam Design &amp; Detailing" aria-label="Beam Design &amp; Detailing">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 17h18M6 7v10M18 7v10M9 10h6M9 14h6"/></svg>
+      </button>
+      <button class="rail-btn" data-module="footing" title="Footing Design &amp; Detailing" aria-label="Footing Design &amp; Detailing">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16M6 20V10l6-5 6 5v10"/></svg>
+      </button>
+      <button class="rail-btn" data-module="slab" title="Slab Design &amp; Detailing" aria-label="Slab Design &amp; Detailing">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>
+      </button>
+      <button class="rail-btn" data-module="wall" title="RCC Wall Design &amp; Detailing" aria-label="RCC Wall Design &amp; Detailing">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="2.5" width="14" height="19" rx="1"/><path d="M8 6v12M12 6v12M16 6v12M5 9h14M5 15h14"/></svg>
+      </button>
+    </nav>
+
+    <!-- Left panel: column schedule -->
+    <aside id="panel-left">
+      <div class="panel-header col-only"><span class="panel-title">Column Schedule</span></div>
+      <div class="search-row col-only">
+        <input type="text" id="column-search" placeholder="Search C1, square, GF…" />
+        <button class="btn-add" id="btn-add-column" aria-label="Add column" title="Add column"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
+      <div class="panel-body col-only">
+        <ul id="column-list"></ul>
+        <div class="panel-empty" id="column-list-empty" style="display:none;">No columns match your search.</div>
+      </div>
+
+      <!-- Staircase module: schedule list (shown only when the Staircase module is active) -->
+      <div class="panel-header stair-only"><span class="panel-title">Staircase Schedule</span></div>
+      <div class="search-row stair-only">
+        <input type="text" id="stair-search" placeholder="Search S1, dog-leg, GF…" />
+        <button class="btn-add" id="btn-add-stair" aria-label="Add staircase" title="Add staircase"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
+      <div class="panel-body stair-only">
+        <ul id="stair-list"></ul>
+        <div class="panel-empty" id="stair-list-empty" style="display:none;">No staircases match your search.</div>
+      </div>
+
+      <div class="panel-header beam-only"><span class="panel-title">Beam Schedule</span><span class="badge-neutral" id="beam-list-count">0</span></div>
+      <div class="search-row beam-only"><input type="text" id="beam-search" placeholder="Search B1, T-beam, A1–B1…" /><button class="btn-add" id="btn-add-beam" aria-label="Add beam type" title="Add beam type"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="panel-body beam-only"><ul id="beam-list"></ul><div class="panel-empty" id="beam-list-empty">No beam types yet. Add a beam type or link a physical beam from the Building Modeler.</div></div>
+
+      <div class="panel-header footing-only"><span class="panel-title">Footing Schedule</span><span class="badge-neutral" id="footing-list-count">0</span></div>
+      <div class="search-row footing-only"><input type="text" id="footing-search" placeholder="Search F1, isolated, raft, A1…" /><button class="btn-add" id="btn-add-footing" aria-label="Add footing type" title="Add footing type"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="panel-body footing-only"><ul id="footing-list"></ul><div class="panel-empty" id="footing-list-empty">No footing types yet. Add a footing type or link a physical foundation from the Building Modeler.</div></div>
+
+      <div class="panel-header slab-only"><span class="panel-title">Slab Schedule</span><span class="badge-neutral" id="slab-list-count">0</span></div>
+      <div class="search-row slab-only"><input type="text" id="slab-search" placeholder="Search S1, flat slab, First Floor…" /><button class="btn-add" id="btn-add-slab" aria-label="Add slab type" title="Add slab type"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="panel-body slab-only"><ul id="slab-list"></ul><div class="panel-empty" id="slab-list-empty">No slab types yet. Add a slab type or link a physical panel from Building Modeler.</div></div>
+
+      <div class="panel-header wall-only"><span class="panel-title">RCC Wall Schedule</span><span class="badge-neutral" id="wall-list-count">0</span></div>
+      <div class="search-row wall-only"><input type="text" id="wall-search" placeholder="Search SW1, shear wall, level…" /><button class="btn-add" id="btn-add-wall" aria-label="Add RCC wall type" title="Add RCC wall type"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="panel-body wall-only"><ul id="wall-list"></ul><div class="panel-empty" id="wall-list-empty">No RCC wall types yet. Add a shear wall or link a physical wall from the Building Modeler.</div></div>
+
+      <div class="panel-header building-only"><span class="panel-title">Project Explorer</span><span id="building-element-count" class="badge-neutral">0</span></div>
+      <div class="panel-body building-only" id="building-explorer">
+        <div class="building-tree-section">
+          <div class="building-tree-heading"><span>Grid system</span><button type="button" class="building-mini-btn" data-building-action="add-grid" title="Add grid">+</button></div>
+          <div id="building-grid-tree" class="building-tree-content"></div>
+          <div class="building-tree-heading building-storey-heading"><span>Storeys / levels</span><button type="button" class="building-mini-btn" data-building-action="add-storey" title="Add storey">+</button></div>
+          <div id="building-storey-tree" class="building-tree-content"></div>
+        </div>
+        <div class="building-tree-section building-tree-elements">
+          <div class="building-tree-heading"><span>Physical elements</span><span class="tree-heading-note">Select to inspect</span></div>
+          <div id="building-element-tree" class="building-tree-content"></div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="resizer" id="resizer-left"></div>
+
+    <!-- Center: workspace -->
+    <main id="workspace">
+      <div id="workspace-tabs" class="col-only">
+        <div class="ws-tab active" data-tab="cross-section">Cross-Section</div>
+        <div class="ws-tab" data-tab="calculations">Calculations</div>
+        <div class="ws-tab" data-tab="load-analysis">Load Analysis</div>
+        <div class="ws-tab" data-tab="bbs">BBS Schedule</div>
+        <div class="ws-tab" data-tab="report">PDF Report</div>
+        <div class="ws-tab" data-tab="3d-view">3D View</div>
+      </div>
+
+      <!-- Column module sub-workstations (visible on Cross-Section tab) -->
+      <div id="cs-workstations" class="cs-workstations col-only" role="tablist" aria-label="Column property groups">
+        <button type="button" class="cs-ws-btn active" data-ws="geometry" title="Geometry">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18"/></svg>
+          <span>Geometry</span>
+        </button>
+        <button type="button" class="cs-ws-btn" data-ws="materials" title="Materials">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+          <span>Materials</span>
+        </button>
+        <button type="button" class="cs-ws-btn" data-ws="longitudinal" title="Longitudinal bars">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><circle cx="12" cy="12" r="2.5"/></svg>
+          <span>Longitudinal</span>
+        </button>
+        <button type="button" class="cs-ws-btn" data-ws="ties" title="Ties / Stirrups">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h16M12 4v16"/><path d="M7 7l10 10M17 7L7 17"/></svg>
+          <span>Ties</span>
+        </button>
+        <button type="button" class="cs-ws-btn" data-ws="identity" title="Identity & notes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1z"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><circle cx="12" cy="14" r="2"/></svg>
+          <span>Identity</span>
+        </button>
+        <button type="button" class="cs-ws-btn" data-ws="member" title="Member data (coming soon)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10l8-6 8 6v10"/><path d="M9 20v-6h6v6"/><path d="M4 10h16"/></svg>
+          <span>Member</span>
+        </button>
+        <button type="button" class="cs-ws-btn" data-ws="detailing" title="Detailing rules (coming soon)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>
+          <span>Detailing</span>
+        </button>
+      </div>
+
+      <div id="canvas-stage" class="col-only">
+        <!-- Real CAD grid (libs/cadViewport.js via libs/cadGrid.js, grid-only
+             mode) — replaces the old flat CSS background-grid. Sits behind
+             #canvas-viewport; canvas.js keeps it in sync with pan/zoom via
+             App.CadGrid.updateView(). Auto-populated by cadGrid.js if this
+             div is missing, but declared explicitly here for clarity. -->
+        <div id="canvas-grid-overlay" aria-hidden="true"></div>
+        <div id="canvas-viewport">
+          <!-- SVG cross-section injected here by workspaces/cross-section/canvas.js -->
+        </div>
+        <div class="canvas-empty" id="canvas-empty" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="9" y="3" width="6" height="18"/></svg>
+          <div>Select or create a column to preview its cross-section.</div>
+        </div>
+
+        <div class="placement-tools-dock">
+          <div class="pt-title">Placement Tools</div>
+          <div class="pt-row">
+            <button class="pt-btn" id="pt-mirror-h" title="Mirror left / right">⇋ Mirror ↔</button>
+            <button class="pt-btn" id="pt-mirror-v" title="Mirror top / bottom">⇅ Mirror ↕</button>
+          </div>
+          <div class="pt-row">
+            <button class="pt-btn" id="pt-rotate-ccw" title="Rotate 90° counter-clockwise">↺ 90°</button>
+            <button class="pt-btn" id="pt-rotate-cw" title="Rotate 90° clockwise">↻ 90°</button>
+          </div>
+          <div class="pt-row">
+            <button class="pt-btn pt-btn-full" id="pt-reset" title="Clear all hand-placed positions">Reset to Auto Layout</button>
+          </div>
+          <div class="pt-row" id="pt-crosstie-target-row" style="display:none;">
+            <label for="pt-crosstie-target-config" class="pt-hint" style="margin:0;">Add to:</label>
+            <select id="pt-crosstie-target-config" style="flex:1;"></select>
+          </div>
+          <div class="pt-row">
+            <button class="pt-btn pt-btn-full" id="pt-add-crosstie" title="Click two bars to connect them with a cross-tie">+ Cross-Tie (pick 2 bars)</button>
+          </div>
+          <div class="pt-row">
+            <button class="pt-btn pt-btn-full" id="pt-draw-outline" title="Draw or redraw this custom column's outline" style="display:none;">Draw / Redraw Outline</button>
+          </div>
+          <div class="pt-divider"></div>
+          <label class="pt-check"><input type="checkbox" id="pt-ortho" /> Ortho mode (drawing)</label>
+          <label class="pt-check"><input type="checkbox" id="pt-snap-perimeter" checked /> Snap to rebar ring</label>
+          <label class="pt-check"><input type="checkbox" id="pt-grid-snap" /> Snap to 5mm grid</label>
+          <label class="pt-check"><input type="checkbox" id="pt-symmetric-drag" /> Symmetric drag (mirror pair)</label>
+          <div class="pt-hint">Drag any bar on the drawing to move it.</div>
+        </div>
+
+        <div class="canvas-hud">
+          <button class="hud-btn" id="hud-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+          <button class="hud-btn" id="hud-zoom-reset" aria-label="Reset view" title="Reset view">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+          </button>
+          <button class="hud-btn" id="hud-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+          <span class="hud-sep"></span>
+          <button class="hud-btn" id="hud-export-svg" title="Export drawing as SVG">SVG</button>
+          <button class="hud-btn" id="hud-export-png" title="Export drawing as PNG">PNG</button>
+        </div>
+        <div class="canvas-tooltip" id="bar-tooltip" style="display:none;"></div>
+        <div class="mark-legend-dock" id="mark-legend"></div>
+      </div>
+
+      <div id="calc-stage" class="col-only" style="display:none;">
+        <div id="calc-body"></div>
+      </div>
+
+      <div id="load-analysis-stage" class="col-only" style="display:none;">
+        <div id="load-analysis-body"></div>
+      </div>
+
+      <div id="bbs-stage" class="col-only" style="display:none;">
+        <div id="bbs-body"></div>
+      </div>
+
+      <div id="report-stage" class="col-only" style="display:none;">
+        <div id="report-body"></div>
+      </div>
+
+      <div id="threeD-stage" class="col-only" style="display:none;">
+        <div id="threeD-canvas-host"></div>
+
+        <div class="canvas-empty" id="threeD-empty" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="9" y="3" width="6" height="18"/></svg>
+          <div class="threeD-empty-text">Select or create a column to preview it in 3D.</div>
+        </div>
+
+        <div class="placement-tools-dock" id="threeD-tools-dock">
+          <div class="pt-title">3D View Controls</div>
+          <div class="pt-row">
+            <button class="pt-btn pt-btn-full" id="td-reset-view" title="Frame the column again">Reset View</button>
+          </div>
+          <div class="pt-divider"></div>
+          <label class="pt-check"><input type="checkbox" id="td-toggle-concrete" checked /> Show concrete</label>
+          <label class="pt-check"><input type="checkbox" id="td-toggle-bars" checked /> Show longitudinal bars</label>
+          <label class="pt-check"><input type="checkbox" id="td-toggle-ties" checked /> Show ties / stirrups</label>
+          <label class="pt-check"><input type="checkbox" id="td-toggle-rotate" /> Auto-rotate</label>
+          <div class="pt-divider"></div>
+          <label for="td-opacity" style="margin-bottom:4px;">Concrete opacity</label>
+          <input type="range" id="td-opacity" min="0" max="100" value="40" />
+          <div class="pt-hint">Drag to orbit · scroll to zoom · right-drag to pan.</div>
+        </div>
+      </div>
+
+      <!-- ============== STAIRCASE MODULE WORKSPACE (shown only in Staircase mode) ============== -->
+      <div id="stair-tabs" class="stair-only stair-tabs">
+        <div class="ws-tab active" data-stair-tab="draw">Drawing</div>
+        <div class="ws-tab" data-stair-tab="calc">Calculations</div>
+        <div class="ws-tab" data-stair-tab="design">Load &amp; Design</div>
+        <div class="ws-tab" data-stair-tab="bbs">BBS Schedule</div>
+        <div class="ws-tab" data-stair-tab="report">PDF Report</div>
+        <div class="ws-tab" data-stair-tab="3d">3D View</div>
+      </div>
+
+      <div id="stair-workstations" class="cs-workstations stair-only" role="tablist" aria-label="Staircase property groups">
+        <button type="button" class="cs-ws-btn active" data-stair-ws="geometry" title="Geometry — layout, risers, treads, thickness">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h4v-4h4v-4h4V9h4V5h2"/><path d="M3 21h18"/></svg>
+          <span>Geometry</span>
+        </button>
+        <button type="button" class="cs-ws-btn" data-stair-ws="materials" title="Materials — grades, cover, span condition">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+          <span>Materials</span>
+        </button>
+        <button type="button" class="cs-ws-btn" data-stair-ws="loads" title="Loads — live, finish, factors">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M7 12l5 5 5-5"/><path d="M4 21h16"/></svg>
+          <span>Loads</span>
+        </button>
+        <button type="button" class="cs-ws-btn" data-stair-ws="main" title="Main bottom steel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5-5 4 0 5-5 4 0"/><circle cx="6" cy="19" r="1.5"/><circle cx="12" cy="19" r="1.5"/><circle cx="18" cy="19" r="1.5"/></svg>
+          <span>Main Steel</span>
+        </button>
+        <button type="button" class="cs-ws-btn" data-stair-ws="secondary" title="Distribution and top steel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><path d="M8 5v14M16 5v14"/></svg>
+          <span>Dist. &amp; Top</span>
+        </button>
+        <button type="button" class="cs-ws-btn" data-stair-ws="detailing" title="Detailing — anchorage, bends">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>
+          <span>Detailing</span>
+        </button>
+        <button type="button" class="cs-ws-btn" data-stair-ws="identity" title="Identity and notes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1z"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><circle cx="12" cy="14" r="2"/></svg>
+          <span>Identity</span>
+        </button>
+      </div>
+
+      <div id="stair-draw-stage" class="stair-only">
+        <div id="stair-grid" aria-hidden="true"></div>
+        <div id="stair-viewport"></div>
+        <div class="canvas-empty" id="stair-empty" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 21h4v-4h4v-4h4V9h4V5h2"/><path d="M3 21h18"/></svg>
+          <div>Select or create a staircase to preview its drawing.</div>
+        </div>
+
+        <div class="placement-tools-dock" id="stair-view-dock">
+          <div class="pt-title">Drawing View</div>
+          <div class="pt-row">
+            <button class="pt-btn active" id="sv-section" data-view="section">Section</button>
+            <button class="pt-btn" id="sv-plan" data-view="plan">Plan</button>
+            <button class="pt-btn" id="sv-both" data-view="both">Both</button>
+          </div>
+          <div class="pt-row" id="sv-flight-row">
+            <label for="sv-flight" class="pt-hint" style="margin:0;">Flight:</label>
+            <select id="sv-flight" style="flex:1;"></select>
+          </div>
+          <div class="pt-divider"></div>
+          <label class="pt-check"><input type="checkbox" id="sv-dims" checked /> Dimensions</label>
+          <label class="pt-check"><input type="checkbox" id="sv-marks" checked /> Bar mark labels</label>
+          <label class="pt-check"><input type="checkbox" id="sv-main" checked /> Main bars</label>
+          <label class="pt-check"><input type="checkbox" id="sv-dist" checked /> Distribution bars</label>
+          <label class="pt-check"><input type="checkbox" id="sv-top" checked /> Top bars</label>
+          <div class="pt-hint">Drag to pan · scroll to zoom. Edit values from the workstations above.</div>
+        </div>
+
+        <div class="canvas-hud">
+          <button class="hud-btn" id="sv-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+          <button class="hud-btn" id="sv-zoom-reset" aria-label="Fit to view" title="Fit to view">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+          </button>
+          <button class="hud-btn" id="sv-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+          <span class="hud-sep"></span>
+          <button class="hud-btn" id="sv-export-svg" title="Export drawing as SVG">SVG</button>
+          <button class="hud-btn" id="sv-export-png" title="Export drawing as PNG">PNG</button>
+        </div>
+        <div class="mark-legend-dock" id="stair-mark-legend"></div>
+      </div>
+
+      <div id="stair-calc-stage" class="stair-only" style="display:none;"><div id="stair-calc-body"></div></div>
+      <div id="stair-design-stage" class="stair-only" style="display:none;"><div id="stair-design-body"></div></div>
+      <div id="stair-bbs-stage" class="stair-only" style="display:none;"><div id="stair-bbs-body"></div></div>
+      <div id="stair-report-stage" class="stair-only" style="display:none;"><div id="stair-report-body"></div></div>
+
+      <div id="stair-3d-stage" class="stair-only" style="display:none;">
+        <div id="stair-3d-host"></div>
+        <div class="canvas-empty" id="stair-3d-empty" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 21h4v-4h4v-4h4V9h4V5h2"/><path d="M3 21h18"/></svg>
+          <div id="stair-3d-empty-text">Select or create a staircase to preview it in 3D.</div>
+        </div>
+        <div class="placement-tools-dock" id="stair-3d-dock">
+          <div class="pt-title">3D View Controls</div>
+          <div class="pt-row"><button class="pt-btn pt-btn-full" id="s3-reset">Reset View</button></div>
+          <div class="pt-divider"></div>
+          <label class="pt-check"><input type="checkbox" id="s3-concrete" checked /> Show concrete</label>
+          <label class="pt-check"><input type="checkbox" id="s3-main" checked /> Show main bars</label>
+          <label class="pt-check"><input type="checkbox" id="s3-dist" checked /> Show distribution bars</label>
+          <label class="pt-check"><input type="checkbox" id="s3-top" checked /> Show top bars</label>
+          <label class="pt-check"><input type="checkbox" id="s3-rotate" /> Auto-rotate</label>
+          <div class="pt-divider"></div>
+          <label for="s3-opacity" style="margin-bottom:4px;">Concrete opacity</label>
+          <input type="range" id="s3-opacity" min="0" max="100" value="35" />
+          <div class="pt-hint">Drag to orbit · scroll to zoom · right-drag to pan.</div>
+        </div>
+      </div>
+
+      <!-- Beam Design & Detailing workstation -->
+      <section id="beam-stage" class="beam-only" aria-label="Beam design workspace">
+        <div id="beam-tabs" class="stair-tabs beam-tabs" role="tablist" aria-label="Beam workstations">
+          <button type="button" class="ws-tab active" data-beam-tab="drawing">Drawing</button>
+          <button type="button" class="ws-tab" data-beam-tab="analysis">Analysis</button>
+          <button type="button" class="ws-tab" data-beam-tab="design">Design Checks</button>
+          <button type="button" class="ws-tab" data-beam-tab="bbs">BBS Schedule</button>
+          <button type="button" class="ws-tab" data-beam-tab="report">Design Report</button>
+        </div>
+        <div id="beam-workstations" class="cs-workstations beam-only" role="tablist" aria-label="Beam property groups">
+          <button class="cs-ws-btn active" data-beam-ws="geometry" type="button">Geometry</button>
+          <button class="cs-ws-btn" data-beam-ws="materials" type="button">Materials</button>
+          <button class="cs-ws-btn" data-beam-ws="loads" type="button">Loads</button>
+          <button class="cs-ws-btn" data-beam-ws="supports" type="button">Supports</button>
+          <button class="cs-ws-btn" data-beam-ws="reinforcement" type="button">Reinforcement</button>
+          <button class="cs-ws-btn" data-beam-ws="detailing" type="button">Detailing</button>
+          <button class="cs-ws-btn" data-beam-ws="identity" type="button">Identity &amp; Link</button>
+        </div>
+        <div id="beam-drawing-stage" class="beam-workspace-pane"><div class="beam-drawing-toolbar"><span id="beam-drawing-title">Beam elevation &amp; section</span><div class="beam-drawing-actions"><div class="beam-cad-controls"><button type="button" class="btn" id="beam-cad-fit" title="Fit drawing">Fit</button><button type="button" class="btn" id="beam-cad-zoom-out" title="Zoom out">−</button><button type="button" class="btn" id="beam-cad-zoom-in" title="Zoom in">+</button><label class="beam-cad-toggle"><input type="checkbox" id="beam-cad-grid" checked> CAD Grid</label><label class="beam-cad-toggle"><input type="checkbox" id="beam-cad-axes"> Axes</label></div><button type="button" class="btn" id="beam-export-svg">Export SVG</button><button type="button" class="btn" id="beam-export-dxf">Export DXF</button></div></div><div class="beam-drawing-grid"><div class="beam-cad-panel"><div id="beam-drawing-host" class="beam-cad-stage"><div id="beam-drawing-empty" class="beam-cad-empty" hidden>Select or create a beam to see its CAD elevation, support model, loads and response diagrams.</div></div></div><aside class="beam-section-preview"><h3>Cross-section &amp; reinforcement</h3><div id="beam-section-host"></div><div id="beam-section-meta" class="beam-muted"></div></aside></div></div>
+        <div id="beam-analysis-stage" class="beam-workspace-pane" hidden><div class="beam-stage-heading"><div><h2>Structural Analysis</h2><p>Linear elastic one-plane member analysis with entered load cases and selected support restraints.</p></div><button type="button" class="btn btn-primary" id="beam-run-analysis">Run analysis</button></div><div id="beam-analysis-summary" class="beam-summary-grid"></div><div class="beam-chart-grid"><article class="beam-card"><h3>Service-load shear force diagram</h3><div id="beam-sfd-chart"></div></article><article class="beam-card"><h3>Service-load bending moment diagram</h3><div id="beam-bmd-chart"></div></article><article class="beam-card"><h3>Service-load deflected shape</h3><div id="beam-deflection-chart"></div></article></div><div class="beam-card"><h3>Support reactions · service load</h3><div id="beam-reactions-table"></div></div><div class="beam-card"><h3>Factored load combination results</h3><div id="beam-analysis-combinations"></div></div></div>
+        <div id="beam-design-stage" class="beam-workspace-pane" hidden><div class="beam-stage-heading"><div><h2>RC Beam Design</h2><p>IS 456 limit-state flexure and shear checks, reinforcement and serviceability screening.</p></div><button type="button" class="btn btn-primary" id="beam-run-design">Run design checks</button></div><div id="beam-design-summary" class="beam-summary-grid"></div><div id="beam-design-results"></div><div id="beam-design-warnings" class="beam-warning-panel"></div></div>
+        <div id="beam-bbs-stage" class="beam-workspace-pane" hidden><div class="beam-stage-heading"><div><h2>Bar Bending Schedule</h2><p>Preliminary longitudinal bars, closed links and side-face bars.</p></div><div class="beam-action-row"><button type="button" class="btn" id="beam-bbs-build">Generate / Refresh BBS</button><button type="button" class="btn" id="beam-bbs-csv">Export CSV</button><button type="button" class="btn btn-primary" id="beam-bbs-export-svg">Export detailed SVG</button></div></div><div id="beam-bbs-content"></div></div>
+        <div id="beam-report-stage" class="beam-workspace-pane" hidden><div class="beam-stage-heading"><div><h2>Beam Design Report</h2><p>Inputs, analysis assumptions, governing actions, design checks and reinforcement schedule.</p></div><button type="button" class="btn btn-primary" id="beam-print-report">Print / Save PDF</button></div><div id="beam-report-content"></div></div>
+      </section>
+
+      <!-- Footing Design & Detailing — full-size CAD-grid foundation workstations. No context bar. -->
+      <section id="footing-stage" class="footing-only" aria-label="Footing design workspace">
+        <div id="footing-tabs" class="stair-tabs footing-tabs" role="tablist" aria-label="Footing workstations">
+          <button type="button" class="ws-tab active" data-footing-tab="drawing">Drawings</button>
+          <button type="button" class="ws-tab" data-footing-tab="analysis">Soil &amp; Reactions</button>
+          <button type="button" class="ws-tab" data-footing-tab="design">Design Checks</button>
+          <button type="button" class="ws-tab" data-footing-tab="reinforcement">Reinforcement</button>
+          <button type="button" class="ws-tab" data-footing-tab="bbs">Detailed BBS</button>
+          <button type="button" class="ws-tab" data-footing-tab="report">Design Report</button>
+        </div>
+        <div id="footing-workstations" class="cs-workstations footing-workstations" role="tablist" aria-label="Footing property groups">
+          <button class="cs-ws-btn active" data-footing-ws="geometry" type="button">Geometry</button>
+          <button class="cs-ws-btn" data-footing-ws="soil" type="button">Soil</button>
+          <button class="cs-ws-btn" data-footing-ws="loads" type="button">Loads</button>
+          <button class="cs-ws-btn" data-footing-ws="materials" type="button">Materials</button>
+          <button class="cs-ws-btn" data-footing-ws="reinforcement" type="button">Reinforcement</button>
+          <button class="cs-ws-btn" data-footing-ws="detailing" type="button">Detailing</button>
+          <button class="cs-ws-btn" data-footing-ws="identity" type="button">Identity &amp; Link</button>
+        </div>
+        <div id="footing-drawing-stage" class="footing-workspace-pane">
+          <div class="footing-drawing-toolbar"><div><strong id="footing-drawing-title">Footing plan · full-size CAD drawing</strong><span id="footing-state-badge" class="badge-neutral">Draft</span></div><div class="footing-drawing-actions"><div class="footing-cad-controls"><button type="button" class="btn" id="footing-cad-fit" title="Fit drawing">Fit</button><button type="button" class="btn" id="footing-cad-zoom-out" title="Zoom out">−</button><button type="button" class="btn" id="footing-cad-zoom-in" title="Zoom in">+</button><label><input type="checkbox" id="footing-cad-grid" checked> CAD Grid</label><label><input type="checkbox" id="footing-cad-axes"> Axes</label></div><button type="button" class="btn" id="footing-export-svg">Export SVG</button><button type="button" class="btn" id="footing-export-dxf">Export DXF</button></div></div>
+          <div class="footing-drawing-viewtabs" role="tablist" aria-label="Footing drawing views"><button type="button" class="active" data-footing-view="plan">Plan</button><button type="button" data-footing-view="section">Section</button><button type="button" data-footing-view="reinforcement">Reinforcement plan</button><button type="button" data-footing-view="pressure">Soil pressure</button></div>
+          <div id="footing-drawing-host" class="footing-cad-stage"><div class="footing-cad-empty">Add a footing schedule type or link a physical footing from Building Modeler.</div></div>
+        </div>
+        <div id="footing-analysis-stage" class="footing-workspace-pane" hidden><div class="footing-stage-heading"><div><h2>Soil Pressure &amp; Foundation Actions</h2><p>Service bearing pressure, eccentricity, uplift/contact, ULS combinations and pile reaction screen.</p></div><button type="button" class="btn btn-primary" id="footing-analysis-run">Run calculation</button></div><div id="footing-analysis-content"></div></div>
+        <div id="footing-design-stage" class="footing-workspace-pane" hidden><div class="footing-stage-heading"><div><h2>Foundation Design Checks</h2><p>Selected IS 456 limit-state checks with explicitly identified simplified analysis boundaries.</p></div><button type="button" class="btn btn-primary" id="footing-run-design">Run design checks</button></div><div id="footing-design-content"></div></div>
+        <div id="footing-reinforcement-stage" class="footing-workspace-pane" hidden><div class="footing-stage-heading"><div><h2>Reinforcement &amp; Detailing</h2><p>Edit orthogonal mats, starter bars, cover, hooks and detailing assumptions in the Properties panel.</p></div><button type="button" class="btn btn-primary" id="footing-reinforcement-build">Generate BBS</button></div><div id="footing-reinforcement-content" class="footing-reinforcement-layout"></div></div>
+        <div id="footing-bbs-stage" class="footing-workspace-pane" hidden><div class="footing-stage-heading"><div><h2>Footing Bar Bending Schedule</h2><p>Individual bar marks, quantities, cut lengths, dimensions and steel reconciliation.</p></div><button type="button" class="btn btn-primary" id="footing-build-bbs">Generate / Refresh BBS</button></div><div id="footing-bbs-content"></div></div>
+        <div id="footing-report-stage" class="footing-workspace-pane" hidden><div class="footing-stage-heading"><div><h2>Foundation Design Report</h2><p>Geometry, geotechnical inputs, reactions, design checks, reinforcement and limitations.</p></div><button type="button" class="btn btn-primary" id="footing-print-report">Print / Save PDF</button></div><div id="footing-report-content"></div></div>
+      </section>
+
+      <!-- Slab Design & Detailing — shared schedule/instance module with full-size CAD-grid drawings. -->
+      <section id="slab-stage" class="slab-only" aria-label="Slab design and detailing workspace">
+        <div id="slab-tabs" class="stair-tabs slab-tabs" role="tablist" aria-label="Slab workstations">
+          <button type="button" class="ws-tab active" data-slab-tab="drawings">Drawings</button>
+          <button type="button" class="ws-tab" data-slab-tab="analysis">Analysis &amp; Load Take-down</button>
+          <button type="button" class="ws-tab" data-slab-tab="design">Design Checks</button>
+          <button type="button" class="ws-tab" data-slab-tab="reinforcement">Reinforcement</button>
+          <button type="button" class="ws-tab" data-slab-tab="bbs">Detailed BBS</button>
+          <button type="button" class="ws-tab" data-slab-tab="report">Design Report</button>
+        </div>
+        <div id="slab-workstations" class="cs-workstations slab-workstations" role="tablist" aria-label="Slab property groups">
+          <button class="cs-ws-btn active" data-slab-ws="geometry" type="button">Geometry</button>
+          <button class="cs-ws-btn" data-slab-ws="materials" type="button">Materials</button>
+          <button class="cs-ws-btn" data-slab-ws="loads" type="button">Loads</button>
+          <button class="cs-ws-btn" data-slab-ws="supports" type="button">Supports</button>
+          <button class="cs-ws-btn" data-slab-ws="reinforcement" type="button">Reinforcement</button>
+          <button class="cs-ws-btn" data-slab-ws="detailing" type="button">Detailing</button>
+          <button class="cs-ws-btn" data-slab-ws="identity" type="button">Identity &amp; Link</button>
+        </div>
+        <div id="slab-drawing-stage" class="slab-workspace-pane">
+          <div class="slab-drawing-toolbar"><div><strong id="slab-drawing-title">Slab plan · full-size CAD drawing</strong><span id="slab-state-badge" class="badge-neutral">Draft</span></div><div class="slab-drawing-actions"><div class="slab-cad-controls"><button type="button" class="btn" id="slab-cad-fit" title="Fit drawing">Fit</button><button type="button" class="btn" id="slab-cad-zoom-out" title="Zoom out">−</button><button type="button" class="btn" id="slab-cad-zoom-in" title="Zoom in">+</button><label><input type="checkbox" id="slab-cad-grid" checked> CAD Grid</label><label><input type="checkbox" id="slab-cad-axes"> Axes</label></div><button type="button" class="btn" id="slab-export-svg">Export SVG</button><button type="button" class="btn" id="slab-export-dxf">Export DXF</button></div></div>
+          <div class="slab-drawing-viewtabs" role="tablist" aria-label="Slab drawing views"><button type="button" class="active" data-slab-view="plan">Plan</button><button type="button" data-slab-view="section">Section A–A</button><button type="button" data-slab-view="reinforcement">Reinforcement plan</button><button type="button" data-slab-view="load-transfer">Load distribution</button></div>
+          <div id="slab-drawing-host" class="slab-cad-stage"><div class="slab-cad-empty">Create a slab schedule type or link a physical panel from Building Modeler.</div></div>
+        </div>
+        <div id="slab-analysis-stage" class="slab-workspace-pane" hidden><div class="slab-stage-heading"><div><h2>Panel Analysis &amp; Load Take-down</h2><p>Service actions, selected IS 456 combination screen, one-way/two-way strip action and proposed edge line loads.</p></div><button type="button" class="btn btn-primary" id="slab-run-analysis">Run analysis</button></div><div id="slab-analysis-content"></div></div>
+        <div id="slab-design-stage" class="slab-workspace-pane" hidden><div class="slab-stage-heading"><div><h2>Slab Design Checks</h2><p>Flexure, one-way shear, reinforcement spacing, punching screen and basic span/depth checks.</p></div><button type="button" class="btn btn-primary" id="slab-run-design">Run design checks</button></div><div id="slab-design-status" class="slab-design-status">Not calculated</div><div id="slab-design-summary"></div><div id="slab-design-checks"></div><div id="slab-design-warnings"></div><div class="slab-action-row"><button type="button" class="btn btn-primary" id="slab-apply-suggestions">Apply preliminary bar suggestions</button></div></div>
+        <div id="slab-reinforcement-stage" class="slab-workspace-pane" hidden><div class="slab-stage-heading"><div><h2>Reinforcement Layout</h2><p>Bottom main mats, top support bands, distribution and temperature reinforcement.</p></div><button type="button" class="btn btn-primary" id="slab-reinforcement-build">Generate BBS</button></div><div id="slab-reinforcement-content"></div></div>
+        <div id="slab-bbs-stage" class="slab-workspace-pane" hidden><div class="slab-stage-heading"><div><h2>Slab Bar Bending Schedule</h2><p>Bar marks, direction/layer, spacing, panel band dimensions, cutting lengths and quantities.</p></div><div class="slab-action-row"><button type="button" class="btn" id="slab-bbs-build">Generate / Refresh BBS</button><button type="button" class="btn" id="slab-bbs-csv">Export CSV</button><button type="button" class="btn btn-primary" id="slab-bbs-export-svg">Export BBS SVG</button></div></div><div id="slab-bbs-summary"></div><div id="slab-bbs-table"></div><div id="slab-bbs-host" class="slab-cad-stage slab-bbs-cad-stage"><div class="slab-cad-empty">Generate BBS to view the drawing sheet.</div></div></div>
+        <div id="slab-report-stage" class="slab-workspace-pane" hidden><div class="slab-stage-heading"><div><h2>Slab Design Report</h2><p>Geometry, material assumptions, loading, panel analysis, design checks and reinforcement schedule.</p></div><button type="button" class="btn btn-primary" id="slab-print-report">Print / Save PDF</button></div><div id="slab-report-content"></div></div>
+      </section>
+
+      <!-- RCC structural wall workstation: geometry, analysis inputs, code checks, detailing, BBS and 3D. -->
+      <section id="wall-stage" class="wall-only" aria-label="RCC structural wall design and detailing workspace">
+        <div id="wall-tabs" class="stair-tabs wall-tabs" role="tablist" aria-label="RCC wall workstations">
+          <button type="button" class="ws-tab active" data-wall-tab="drawings">2D Drawings</button>
+          <button type="button" class="ws-tab" data-wall-tab="analysis">Actions &amp; Analysis</button>
+          <button type="button" class="ws-tab" data-wall-tab="design">Design Checks</button>
+          <button type="button" class="ws-tab" data-wall-tab="reinforcement">Reinforcement</button>
+          <button type="button" class="ws-tab" data-wall-tab="bbs">Detailed BBS</button>
+          <button type="button" class="ws-tab" data-wall-tab="3d-view">3D Assembly</button>
+          <button type="button" class="ws-tab" data-wall-tab="report">Design Report</button>
+        </div>
+        <div id="wall-workstations" class="cs-workstations wall-workstations" role="tablist" aria-label="RCC wall property groups">
+          <button class="cs-ws-btn active" data-wall-ws="geometry" type="button">Geometry &amp; Openings</button>
+          <button class="cs-ws-btn" data-wall-ws="materials" type="button">Materials</button>
+          <button class="cs-ws-btn" data-wall-ws="loads" type="button">Factored Actions</button>
+          <button class="cs-ws-btn" data-wall-ws="reinforcement" type="button">Reinforcement</button>
+          <button class="cs-ws-btn" data-wall-ws="detailing" type="button">Detailing</button>
+          <button class="cs-ws-btn" data-wall-ws="identity" type="button">Identity &amp; Link</button>
+        </div>
+        <div id="wall-drawing-stage" class="wall-workspace-pane">
+          <div class="wall-drawing-toolbar"><div><strong id="wall-drawing-title">SW1 · FRONT ELEVATION</strong><span id="wall-state-badge" class="badge-neutral">Draft</span></div><div class="wall-drawing-actions"><div class="wall-cad-controls"><button type="button" class="btn" id="wall-cad-fit">Fit</button><button type="button" class="btn" id="wall-cad-zoom-out">−</button><button type="button" class="btn" id="wall-cad-zoom-in">+</button><label><input type="checkbox" id="wall-cad-grid" checked> CAD Grid</label><label><input type="checkbox" id="wall-cad-axes"> Axes</label></div><button type="button" class="btn" id="wall-export-svg">Export SVG</button><button type="button" class="btn" id="wall-export-dxf">Export DXF</button></div></div>
+          <div class="wall-drawing-viewtabs" role="tablist" aria-label="RCC wall drawing views"><button type="button" class="active" data-wall-view="elevation">Elevation</button><button type="button" data-wall-view="reinforcement">Rebar Elevation</button><button type="button" data-wall-view="section">Section A–A</button><button type="button" data-wall-view="boundary">Boundary Detail</button></div>
+          <div id="wall-drawing-host" class="wall-cad-stage"><div class="wall-cad-empty">Create an RCC wall schedule or link a physical wall from Building Modeler.</div></div>
+        </div>
+        <div id="wall-analysis-stage" class="wall-workspace-pane" hidden>
+          <div class="wall-stage-heading"><div><h2>Factored Actions &amp; Wall Shear</h2><p>Review the supplied ULS actions, aspect category, nominal shear stress and Table 19 / Table 20 demand indicators. This is not a global structural solver.</p></div><button type="button" class="btn btn-primary" id="wall-run-analysis">Evaluate actions</button></div><div id="wall-analysis-content"></div>
+        </div>
+        <div id="wall-design-stage" class="wall-workspace-pane" hidden>
+          <div class="wall-stage-heading"><div><h2>RCC Structural Wall Design Checks</h2><p>IS 13920 minimum distributed reinforcement and shear checks, IS 456 Table 19 / 20 lookup, plus transparent screening and mandatory engineering review flags.</p></div><button type="button" class="btn btn-primary" id="wall-run-design">Run design checks</button></div><div id="wall-design-status" class="wall-design-status">Not calculated</div><div id="wall-design-summary"></div><div id="wall-design-checks"></div><div id="wall-design-limitations"></div>
+        </div>
+        <div id="wall-reinforcement-stage" class="wall-workspace-pane" hidden>
+          <div class="wall-stage-heading"><div><h2>Reinforcement Layout &amp; Detailing</h2><p>Two reinforcement curtains, distributed web bars, boundary-zone steel, opening trim and confinement detailing inputs.</p></div><button type="button" class="btn btn-primary" id="wall-reinforcement-build">Generate BBS</button></div><div id="wall-reinforcement-content"></div>
+        </div>
+        <div id="wall-bbs-stage" class="wall-workspace-pane" hidden>
+          <div class="wall-stage-heading"><div><h2>Wall Bar Bending Schedule</h2><p>Individual bar marks, quantity, nominal cut length, total length and steel weight by diameter.</p></div><div class="wall-action-row"><button type="button" class="btn" id="wall-bbs-build">Generate / Refresh BBS</button><button type="button" class="btn" id="wall-bbs-csv">Export CSV</button><button type="button" class="btn btn-primary" id="wall-bbs-export-svg">Export BBS SVG</button></div></div><div id="wall-bbs-summary"></div><div id="wall-bbs-table"></div><div id="wall-bbs-host" class="wall-cad-stage wall-bbs-cad-stage"><div class="wall-cad-empty">Generate BBS to display the detailed drawing sheet.</div></div>
+        </div>
+        <div id="wall-3d-stage" class="wall-workspace-pane" hidden>
+          <div class="wall-stage-heading"><div><h2>3D Concrete &amp; Reinforcement Assembly</h2><p>Orbit, pan and zoom around the concrete wall, two curtain reinforcement mats, opening trim and configured boundary confinement.</p></div><div class="wall-action-row"><button type="button" class="btn" id="wall-3d-reset">Reset view</button><label class="wall-toggle"><input type="checkbox" id="wall-3d-concrete" checked> Concrete</label><label class="wall-toggle"><input type="checkbox" id="wall-3d-steel" checked> Reinforcement</label><label class="wall-toggle"><input type="checkbox" id="wall-3d-rotate"> Auto-rotate</label></div></div><div class="wall-3d-layout"><div id="wall-3d-host" class="wall-3d-host"><div class="wall-cad-empty">Select an RCC wall to load its 3D assembly.</div></div><aside class="wall-3d-side"><strong>Model visibility</strong><label>Concrete opacity <input type="range" id="wall-3d-opacity" min="5" max="85" value="28"></label><div id="wall-3d-info" class="wall-3d-info"></div><div class="wall-review-note">3D geometry is a detailing visualisation. Bar anchorage, couplers, seismic hooks, lap staggering and local opening reinforcement require approved shop detailing.</div></aside></div>
+        </div>
+        <div id="wall-report-stage" class="wall-workspace-pane" hidden><div class="wall-stage-heading"><div><h2>RCC Wall Design Report</h2><p>Member geometry, materials, factored actions, design checks, reinforcement schedule and engineering limitations.</p></div><button type="button" class="btn btn-primary" id="wall-print-report">Print / Save PDF</button></div><div id="wall-report-content"></div></div>
+      </section>
+
+      <!-- Building Modeler: shared workstation shell, aligned with Column and Staircase. -->
+      <section id="building-stage" class="building-only" aria-label="Building model workspace">
+        <div id="building-tabs" class="stair-tabs building-tabs" role="tablist" aria-label="Building Modeler workstations">
+          <button type="button" class="ws-tab active" data-building-tab="model" role="tab" aria-selected="true">3D Model</button>
+          <button type="button" class="ws-tab" data-building-tab="plan" role="tab" aria-selected="false">2D Plan</button>
+          <button type="button" class="ws-tab" data-building-tab="grids" role="tab" aria-selected="false">Grids &amp; Levels</button>
+          <button type="button" class="ws-tab" data-building-tab="elements" role="tab" aria-selected="false">Elements</button>
+          <button type="button" class="ws-tab" data-building-tab="connectivity" role="tab" aria-selected="false">Connectivity</button>
+          <button type="button" class="ws-tab" data-building-tab="analysis" role="tab" aria-selected="false">Analytical Model</button>
+        </div>
+
+        <div id="building-model-workstations" class="cs-workstations building-model-workstations" role="tablist" aria-label="3D model sub-workstations">
+          <button type="button" class="cs-ws-btn active" data-building-workstation="create" role="tab" aria-selected="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/><path d="M3 3h18v18H3z"/></svg><span>Create &amp; Edit</span>
+          </button>
+          <button type="button" class="cs-ws-btn" data-building-workstation="snapping" role="tab" aria-selected="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M9 12h6M12 9v6"/></svg><span>Snap &amp; Align</span>
+          </button>
+          <button type="button" class="cs-ws-btn" data-building-workstation="view" role="tab" aria-selected="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/><path d="M4 4l3 3M20 4l-3 3"/></svg><span>View &amp; Display</span>
+          </button>
+          <button type="button" class="cs-ws-btn" data-building-workstation="takedown" role="tab" aria-selected="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14M6 11l6 6 6-6M5 21h14"/></svg>
+            <span>Load take-down</span>
+          </button>
+        </div>
+
+        <div id="building-plan-workstations" class="cs-workstations building-plan-workstations" role="tablist" aria-label="2D plan sub-workstations" hidden>
+          <button type="button" class="cs-ws-btn active" data-building-plan-workstation="draw" role="tab" aria-selected="true"><span>Draw &amp; Select</span></button>
+          <button type="button" class="cs-ws-btn" data-building-plan-workstation="display" role="tab" aria-selected="false"><span>Layers &amp; Display</span></button>
+          <button type="button" class="cs-ws-btn" data-building-plan-workstation="export" role="tab" aria-selected="false"><span>View &amp; Export</span></button>
+        </div>
+
+        <div id="building-plan-controls" class="building-workstation-controls building-plan-controls" hidden>
+          <div class="building-ws-panel" data-building-plan-panel="draw">
+            <div class="building-control-group"><span class="building-control-label">2D COMMAND</span><div class="building-tool-switch" role="group" aria-label="2D drawing tools">
+              <button type="button" data-building-plan-tool="select" class="active">↖ Select</button><button type="button" data-building-plan-tool="column">▥ Column</button><button type="button" data-building-plan-tool="beam">━ Beam</button><button type="button" data-building-plan-tool="slab">▱ Slab</button><button type="button" data-building-plan-tool="wall">▤ Wall</button><button type="button" data-building-plan-tool="footing">▰ Footing</button>
+            </div></div>
+            <div class="building-control-divider"></div>
+            <label class="building-profile-control" for="building-plan-profile"><span class="building-control-label">STRUCTURAL TYPE / SECTION</span><select id="building-plan-profile" aria-label="2D plan structural profile"></select></label>
+            <div class="building-control-divider"></div>
+            <label class="building-workplane-control" for="building-plan-workplane"><span class="building-control-label">PLAN LEVEL</span><select id="building-plan-workplane"></select></label>
+            <span class="building-control-note">2D edits update the same physical model used by the 3D Model workstation.</span>
+          </div>
+          <div class="building-ws-panel" data-building-plan-panel="display" hidden><div class="building-plan-toggle-group">
+            <label><input type="checkbox" data-plan-flag="cadGrid" checked> CAD grid</label><label><input type="checkbox" data-plan-flag="grids" checked> Structural grids</label><label><input type="checkbox" data-plan-flag="gridLabels" checked> Grid labels</label><label><input type="checkbox" data-plan-flag="labels" checked> Element labels</label><label><input type="checkbox" data-plan-flag="slabs" checked> Slabs</label><label><input type="checkbox" data-plan-flag="footings" checked> Footings &amp; piles</label><label><input type="checkbox" data-plan-flag="snap" checked> Grid snap</label><label><input type="checkbox" data-plan-flag="objectSnap" checked> Object snap</label>
+          </div><span class="building-control-note">CAD grid adapts its major/minor spacing with zoom. Structural grid axes are independently controllable.</span></div>
+          <div class="building-ws-panel" data-building-plan-panel="export" hidden>
+            <div class="building-control-group"><span class="building-control-label">NAVIGATION</span><div class="building-camera-switch"><button type="button" class="btn" data-plan-action="fit">Fit plan</button><button type="button" class="btn" data-plan-action="zoom-in">＋ Zoom</button><button type="button" class="btn" data-plan-action="zoom-out">− Zoom</button></div></div>
+            <div class="building-control-divider"></div><div class="building-control-group"><span class="building-control-label">CAD EXPORT</span><div class="building-camera-switch"><button type="button" class="btn" data-plan-action="svg">Export SVG</button><button type="button" class="btn btn-primary" data-plan-action="dxf">Export DXF</button></div></div>
+            <span class="building-control-note">DXF uses millimetres and named CAD layers.</span>
+          </div>
+        </div>
+
+        <div id="building-workstation-controls" class="building-workstation-controls building-model-only">
+          <div class="building-ws-panel" data-building-workstation-panel="create">
+            <div class="building-control-group">
+              <span class="building-control-label">COMMAND</span>
+              <div class="building-tool-switch" role="group" aria-label="Element creation tools">
+                <button type="button" data-building-tool="select" class="active" title="Select elements">↖ Select</button>
+                <button type="button" data-building-tool="column" title="Place columns">▥ Column</button>
+                <button type="button" data-building-tool="beam" title="Draw beams between two points">━ Beam</button>
+                <button type="button" data-building-tool="slab" title="Draw a slab using opposite corners">▱ Slab</button>
+                <button type="button" data-building-tool="wall" title="Draw a shear wall between two points">▤ Wall</button>
+                <button type="button" data-building-tool="footing" title="Place an isolated footing">▰ Footing</button>
+              </div>
+            </div>
+            <div class="building-control-divider"></div>
+            <label class="building-profile-control" for="building-element-profile">
+              <span class="building-control-label">STRUCTURAL TYPE / SECTION</span>
+              <select id="building-element-profile" aria-label="Structural profile type"></select>
+            </label>
+            <div class="building-control-divider"></div>
+            <label class="building-workplane-control" for="building-workplane"><span class="building-control-label">ACTIVE LEVEL</span><select id="building-workplane"></select></label>
+            <div class="building-control-actions">
+              <button type="button" class="btn" data-building-action="add-grid">＋ Grid</button>
+              <button type="button" class="btn" data-building-action="add-storey">＋ Storey</button>
+            </div>
+          </div>
+          <div class="building-ws-panel" data-building-workstation-panel="snapping" hidden>
+            <div class="building-control-group">
+              <span class="building-control-label">INFERENCE SOURCES</span>
+              <div class="building-snap-switch" role="group" aria-label="Snapping">
+                <button type="button" data-building-snap-toggle="grid" class="active" aria-pressed="true">Grid snap</button>
+                <button type="button" data-building-snap-toggle="nodes" class="active" aria-pressed="true">Object snap</button>
+              </div>
+            </div>
+            <div class="building-control-divider"></div>
+            <div class="building-snap-description"><strong>Smart inference</strong><span>Prioritizes structural endpoints, intersections, column faces and edges before construction-grid fallback. Snap tolerance stays in screen pixels as you zoom.</span></div>
+            <span class="building-control-note">Use the active level selector in Create &amp; Edit to change the placement plane.</span>
+          </div>
+          <div class="building-ws-panel" data-building-workstation-panel="takedown" hidden>
+            <div id="takedown-root" class="takedown-root"></div>
+          </div>
+
+          <div class="building-ws-panel" data-building-workstation-panel="view" hidden>
+            <div class="building-control-group">
+              <span class="building-control-label">REPRESENTATION</span>
+              <div class="building-view-switch" role="group" aria-label="Model representation">
+                <button type="button" data-building-view="physical" class="active">Physical</button>
+                <button type="button" data-building-view="analytical">Analytical</button>
+                <button type="button" data-building-view="overlay">Overlay</button>
+              </div>
+            </div>
+            <div class="building-control-divider"></div>
+            <div class="building-control-group">
+              <span class="building-control-label">CAMERA</span>
+              <div class="building-camera-switch" role="group" aria-label="Camera presets">
+                <button type="button" class="btn" id="building-fit-view" title="Fit building to view">Fit</button>
+                <button type="button" class="btn" data-building-camera="top">Top</button>
+                <button type="button" class="btn" data-building-camera="front">Front</button>
+                <button type="button" class="btn" data-building-camera="iso">Isometric</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="building-model-pane" class="building-pane" data-building-pane="model" role="tabpanel">
+          <div id="building-canvas-wrap">
+            <div class="building-canvas-hud">
+              <span class="building-hud-mode" id="building-active-command-label">SELECT</span>
+              <span class="hud-sep"></span>
+              <span id="building-canvas-hint">Left click: select/place · Middle drag: orbit · Right drag: pan · Wheel: zoom to cursor · Double-click: focus point</span>
+            </div>
+            <div id="building-canvas-host"></div>
+            <div class="building-command-bar" id="building-command-bar" hidden>
+              <span class="building-command-name" id="building-command-name">COLUMN</span>
+              <span class="building-command-prompt" id="building-command-prompt">Specify column insertion point</span>
+              <span class="building-command-progress" id="building-command-progress">0 / 1</span>
+              <div class="building-command-actions">
+                <button type="button" class="hud-btn" data-building-command="undo" disabled>Undo point</button>
+                <button type="button" class="hud-btn" data-building-command="cancel">Cancel · Esc</button>
+              </div>
+            </div>
+            <div id="building-empty-state" class="building-empty-state" hidden>
+              <div class="building-empty-icon" aria-hidden="true">⌂</div>
+              <h2>Start building your model</h2>
+              <p>Your starter grid and two levels are ready. Begin by placing columns, or configure the building grid and storeys first.</p>
+              <div class="building-empty-stats" id="building-empty-stats"><span>3 X grids</span><span>3 Y grids</span><span>2 storeys</span></div>
+              <div class="building-empty-actions">
+                <button type="button" class="btn btn-primary" id="building-start-modelling">Start modelling</button>
+                <button type="button" class="btn" id="building-configure-model">Configure grids &amp; levels</button>
+              </div>
+              <div class="building-empty-help">Start modelling activates the Column command. Click the first column location in the 3D viewport.</div>
+            </div>
+          </div>
+          <div class="building-canvas-footer"><span id="building-coordinate-readout">Global coordinates · mm</span><span id="building-footer-counts">0 nodes · 0 frame members · 0 shells</span></div>
+        </div>
+
+        <div id="building-plan-pane" class="building-pane building-plan-pane" data-building-pane="plan" role="tabpanel" hidden>
+          <div class="building-plan-hud"><span class="building-hud-mode" id="building-plan-command-label">SELECT</span><span class="hud-sep"></span><span id="building-plan-hint">Select a physical element or choose a placement command. Pan with mouse drag; wheel to zoom.</span></div>
+          <div id="building-plan-stage" class="building-plan-stage" aria-label="CAD 2D building plan view"></div>
+          <div class="building-canvas-footer"><span id="building-plan-coordinate-readout">X 0 · Y 0 mm</span><span id="building-plan-element-count">0 visible elements</span><span>CAD GRID · SVG / DXF · UNITS mm</span></div>
+        </div>
+
+        <div id="building-grids-pane" class="building-pane building-data-pane" data-building-pane="grids" role="tabpanel" hidden>
+          <div class="building-data-heading"><div><h2>Grids &amp; Levels</h2><p>Define the project reference axes and storey elevations used by physical and analytical elements.</p></div><div class="building-heading-actions"><button type="button" class="btn" data-building-action="add-grid">＋ Add grid</button><button type="button" class="btn btn-primary" data-building-action="add-storey">＋ Add storey</button></div></div>
+          <div id="building-grid-manager" class="building-data-grid"></div>
+        </div>
+
+        <div id="building-elements-pane" class="building-pane building-data-pane" data-building-pane="elements" role="tabpanel" hidden>
+          <div class="building-data-heading"><div><h2>Structural Elements</h2><p>Project-wide schedule of physical members. Select an element to inspect it or show it in the 3D model.</p></div><span id="building-elements-total" class="badge-neutral">0 elements</span></div>
+          <div class="building-element-createbar">
+            <span class="building-control-label">ADD TO PHYSICAL MODEL</span>
+            <button type="button" class="btn" data-building-action="add-column">＋ Column</button>
+            <button type="button" class="btn" data-building-action="add-beam">＋ Beam</button>
+            <button type="button" class="btn" data-building-action="add-slab">＋ Slab</button>
+            <button type="button" class="btn" data-building-action="add-wall">＋ Shear wall</button>
+            <button type="button" class="btn" data-building-action="add-footing">＋ Footing</button>
+          </div>
+          <div id="building-elements-manager" class="building-data-grid"></div>
+        </div>
+
+        <div id="building-connections-pane" class="building-pane building-data-pane" data-building-pane="connectivity" role="tabpanel" hidden>
+          <div class="building-data-heading"><div><h2>Structural Connectivity</h2><p>Geometric relationships detected between members, plus manually defined relationships.</p></div><span id="building-connectivity-status" class="badge-neutral">Not evaluated</span></div>
+          <div class="building-connectivity-note"><strong>Connectivity is not load analysis.</strong> These relationships identify candidate member connections. Support conditions, stiffness and load paths are not solved here.</div>
+          <div id="building-connections-manager" class="building-data-grid"></div>
+        </div>
+
+        <div id="building-analysis-pane" class="building-pane building-data-pane" data-building-pane="analysis" role="tabpanel" hidden>
+          <div class="building-data-heading"><div><h2>Analytical Model</h2><p>Generate and validate the analysis idealisation derived from the physical model.</p></div><span id="building-analysis-state" class="badge-neutral">Not generated</span></div>
+          <div id="building-analysis-summary" class="building-analysis-summary"></div>
+          <div class="building-analysis-actions"><button class="btn btn-primary" type="button" id="building-generate-analytical">Generate analytical model</button><span id="building-analytical-counts" class="building-count-readout">0 nodes · 0 frame members · 0 shells</span></div>
+          <div class="building-validation-heading">Geometry validation</div>
+          <div id="building-validation-summary" class="building-validation-summary"></div>
+          <div class="building-analysis-disclaimer">The generated model is an analytical geometry representation. Structural stiffness, load combinations, support restraints, reactions and member forces require the separate analysis engine.</div>
+        </div>
+
+        <div class="building-dialog-backdrop" id="building-dialog-backdrop" hidden>
+          <div class="building-dialog" role="dialog" aria-modal="true" aria-labelledby="building-dialog-title">
+            <div class="building-dialog-header"><h3 id="building-dialog-title">Add building element</h3><button type="button" id="building-dialog-close" aria-label="Close dialog">×</button></div>
+            <form id="building-dialog-form"><div class="building-dialog-body" id="building-dialog-body"></div><div class="building-dialog-footer"><button type="button" class="btn" id="building-dialog-cancel">Cancel</button><button type="submit" class="btn btn-primary">Apply</button></div></form>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div class="resizer" id="resizer-right"></div>
+
+    <!-- Right panel: properties -->
+    <aside id="panel-right">
+      <div class="panel-header col-only"><select class="panel-title shared-property-select" id="column-property-group" aria-label="Column property group"></select></div>
+      <div class="panel-body col-only" id="properties-body"></div>
+      <div class="panel-header stair-only"><select class="panel-title shared-property-select" id="stair-panel-title" aria-label="Staircase property group"></select></div>
+      <div class="panel-body stair-only" id="stair-properties-body"></div>
+      <div class="panel-header beam-only"><select class="panel-title shared-property-select" id="beam-panel-title" aria-label="Beam property group"></select></div>
+      <div class="panel-body beam-only" id="beam-properties-body"></div>
+      <div class="panel-header footing-only"><select class="panel-title shared-property-select" id="footing-panel-title" aria-label="Footing property group"></select></div>
+      <div class="panel-body footing-only" id="footing-properties-body"></div>
+      <div class="panel-header slab-only"><select class="panel-title shared-property-select" id="slab-panel-title" aria-label="Slab property group"></select></div>
+      <div class="panel-body slab-only" id="slab-properties-body"></div>
+      <div class="panel-header wall-only"><select class="panel-title shared-property-select" id="wall-panel-title" aria-label="RCC wall property group"></select></div>
+      <div class="panel-body wall-only" id="wall-properties-body"></div>
+      <div class="panel-header building-only"><select class="panel-title shared-property-select" id="building-properties-title" aria-label="Building element property group"></select></div>
+      <div class="panel-body building-only" id="building-properties-body">
+        <div class="panel-empty">Select a physical element in the model or explorer.</div>
+      </div>
+    </aside>
+
+  </div>
+
+  <!-- ============================== STATUS BAR ============================== -->
+  <footer id="statusbar">
+    <span id="status-count">0 column types</span>
+    <div class="sep"></div>
+    <span id="status-qty">0 total in building</span>
+    <div class="sep"></div>
+    <span id="status-selection">No selection</span>
+    <div class="spacer"></div>
+    <span><span class="save-dot" id="save-dot"></span><span id="save-label">Saved</span></span>
+    <div class="sep"></div>
+    <span>SteelIQ Structural Engineering Workspace · offline</span>
+  </footer>
+
+</div>
+
+
+<!-- New project / template loader -->
+<div class="modal-backdrop" id="project-modal" style="display:none;" aria-hidden="true">
+  <div class="modal project-modal" role="dialog" aria-modal="true" aria-labelledby="project-modal-title">
+    <div class="modal-header">
+      <div><h3 id="project-modal-title">New Project</h3><p id="project-modal-subtitle" class="project-modal-subtitle"></p></div>
+      <button class="modal-close" id="project-modal-close" aria-label="Close project dialog">✕</button>
+    </div>
+    <div class="modal-body" id="project-modal-body"></div>
+    <div class="modal-footer" id="project-modal-footer"></div>
+  </div>
+</div>
+
+<!-- Roadmap / About modal -->
+<div class="modal-backdrop" id="roadmap-modal" style="display:none;">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Build Roadmap</h3>
+      <button class="modal-close" id="roadmap-close" aria-label="Close roadmap dialog">✕</button>
+    </div>
+    <div class="modal-body" id="roadmap-list"></div>
+    <div class="modal-footer">
+      <button class="btn btn-primary" id="roadmap-ok" onclick="document.getElementById('roadmap-modal').style.display='none'">Got it</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast-stack"></div>
+
+<!-- Export libraries — loaded from CDN. PDF and Excel export require
+     connectivity until these libraries have been cached by the browser. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<!-- 3D View workspace — same CDN-on-demand pattern as the export libs
+     above; render() degrades to a plain "unavailable" message if these
+     fail to load (see workspaces/three-d/threeDView.js). -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+<!-- Core -->
+<script src="core/eventbus.js"></script>
+<script src="core/storage.js"></script>
+
+<!-- Libs — reusable engines with no app-specific knowledge. cadViewport.js
+     is the generic multi-instance CAD grid/camera engine; cadGrid.js is a
+     thin shim wiring one grid-only instance to the existing plan view (see
+     that file's own header for why it's a separate, tiny adapter instead
+     of being called directly from workspaces/cross-section/canvas.js). -->
+<script src="libs/cadViewport.js"></script>
+<script src="libs/cadGrid.js"></script>
+
+<!-- Member design modules — code-specific element design models remain
+     separate from the generic physical element definitions in modules/building/. -->
+<script src="modules/column/columnTypes.js"></script>
+<script src="modules/structural/structuralTypes.js"></script>
+<script src="modules/wall/wall.js"></script>
+<script src="modules/wall/wallDesign.js"></script>
+<script src="modules/wall/wallBbs.js"></script>
+<script src="modules/footing/footing.js"></script>
+<script src="modules/footing/footingDesign.js"></script>
+<script src="modules/footing/footingBbs.js"></script>
+<script src="modules/slab/slab.js"></script>
+<script src="modules/slab/slabAnalysis.js"></script>
+<script src="modules/slab/slabBbs.js"></script>
+<script src="modules/column/column.js"></script>
+<script src="modules/column/geometry.js"></script>
+<script src="modules/column/sectionProperties.js"></script>
+<script src="modules/column/devlap.js"></script>
+<script src="modules/column/rebarPath.js"></script>
+<script src="modules/column/memberConditions.js"></script>
+<script src="modules/column/loads.js"></script>
+<script src="modules/beam/beam.js"></script>
+<script src="modules/beam/beamAnalysis.js"></script>
+<script src="modules/beam/beamDesign.js"></script>
+<script src="modules/beam/beamBbs.js"></script>
+<script src="modules/column/columnDesign.js"></script>
+<script src="modules/column/interaction.js"></script>
+<script src="modules/column/interactionDiagram.js"></script>
+<script src="modules/column/columnDesignShear.js"></script>
+<script src="modules/column/calc.js"></script>
+<script src="modules/column/loadAnalysis.js"></script>
+<script src="modules/column/reportData.js"></script>
+<script src="modules/suggestions.js"></script>
+
+<!-- Staircase module — pure math (no DOM): layout registry, model, geometry,
+     load take-down + statics, limit-state design, quantities / BBS. -->
+<script src="modules/stair/stairTypes.js"></script>
+<script src="modules/stair/stair.js"></script>
+<script src="modules/stair/stairGeometry.js"></script>
+<script src="modules/stair/stairLoads.js"></script>
+<script src="modules/stair/stairDesign.js"></script>
+<script src="modules/stair/stairCalc.js"></script>
+
+<!-- Unified building model data layer -->
+<script src="modules/building/buildingModel.js"></script>
+<script src="modules/building/projectTemplates.js"></script>
+<script src="modules/building/structuralRegistry.js"></script>
+<script src="modules/building/loadTakedown.js"></script>
+<script src="workspaces/building/loadTakedownPanel.js"></script>
+<script src="modules/building/placementCommands.js"></script>
+<script src="modules/building/snapping.js"></script>
+
+<!-- Core state (depends on modules) -->
+<script src="core/state.js"></script>
+
+<!-- Chrome UI — app-wide, not tied to any one workspace or panel -->
+<script src="ui/toast.js"></script>
+<script src="ui/theme.js"></script>
+
+<!-- Panel — the persistent left (column schedule) and right (properties)
+     side panels, visible regardless of which workspace tab is active -->
+<script src="panel/panels.js"></script>
+<script src="panel/sharedPropertiesPanel.js"></script>
+<script src="panel/columnList.js"></script>
+<script src="panel/propertiesPanel.js"></script>
+
+<!-- Staircase module panels -->
+<script src="workspaces/stair/stairUtil.js"></script>
+<script src="panel/stairList.js"></script>
+<script src="panel/stairProperties.js"></script>
+<script src="panel/beamList.js"></script>
+<script src="panel/beamProperties.js"></script>
+<script src="panel/footingList.js"></script>
+<script src="panel/footingProperties.js"></script>
+<script src="panel/slabList.js"></script>
+<script src="panel/slabProperties.js"></script>
+<script src="panel/wallList.js"></script>
+<script src="panel/wallProperties.js"></script>
+
+<!-- Workspaces — one folder per workspace tab. cross-section/views/ holds
+     pure drawing renderers (crossSectionView.js today; a future elevation
+     or rebar-detail view would be a sibling file there, reusable by the
+     same canvas.js orchestrator without touching its pan/zoom/drag code). -->
+<script src="workspaces/cross-section/views/crossSectionView.js"></script>
+<script src="workspaces/load-analysis/views/loadAnalysisView.js"></script>
+<script src="workspaces/load-analysis/interactionDiagramView.js"></script>
+<script src="workspaces/cross-section/canvas.js"></script>
+<script src="workspaces/calculations/calcPanel.js"></script>
+<script src="workspaces/load-analysis/loadAnalysisPanel.js"></script>
+<script src="workspaces/bbs/bbsPanel.js"></script>
+<script src="workspaces/report/reportPanel.js"></script>
+<script src="workspaces/three-d/threeDView.js"></script>
+
+<!-- Staircase workspaces -->
+<script src="workspaces/stair/stairDrawing.js"></script>
+<script src="workspaces/stair/stairCanvas.js"></script>
+<script src="workspaces/stair/stairCalcPanel.js"></script>
+<script src="workspaces/stair/stairDesignPanel.js"></script>
+<script src="workspaces/stair/stairBbsPanel.js"></script>
+<script src="workspaces/stair/stairReportPanel.js"></script>
+<script src="workspaces/stair/stairThreeD.js"></script>
+<script src="workspaces/stair/stairWorkspace.js"></script>
+<script src="workspaces/beam/beamDrawing.js"></script>
+<script src="workspaces/beam/beamAnalysisPanel.js"></script>
+<script src="workspaces/beam/beamDesignPanel.js"></script>
+<script src="workspaces/beam/beamBbsPanel.js"></script>
+<script src="workspaces/beam/beamReportPanel.js"></script>
+<script src="workspaces/beam/beamWorkspace.js"></script>
+<script src="workspaces/footing/footingDrawing.js"></script>
+<script src="workspaces/footing/footingAnalysisPanel.js"></script>
+<script src="workspaces/footing/footingDesignPanel.js"></script>
+<script src="workspaces/footing/footingBbsPanel.js"></script>
+<script src="workspaces/footing/footingReportPanel.js"></script>
+<script src="workspaces/footing/footingWorkspace.js"></script>
+<script src="workspaces/slab/slabDrawing.js"></script>
+<script src="workspaces/slab/slabAnalysisPanel.js"></script>
+<script src="workspaces/slab/slabDesignPanel.js"></script>
+<script src="workspaces/slab/slabBbsPanel.js"></script>
+<script src="workspaces/slab/slabReportPanel.js"></script>
+<script src="workspaces/slab/slabWorkspace.js"></script>
+<script src="workspaces/wall/wallDrawing.js"></script>
+<script src="workspaces/wall/wallThreeD.js"></script>
+<script src="workspaces/wall/wallWorkspace.js"></script>
+
+<!-- Three.js Building Modeler viewport with orbit/pan/zoom and placement snapping -->
+<script src="workspaces/building/buildingViewport.js"></script>
+<script src="workspaces/building/buildingPlan2D.js"></script>
+<!-- Building Modeler workspace controller -->
+<script src="workspaces/building/buildingWorkspace.js"></script>
+
+<!-- Chrome UI that depends on the workspaces above (toolbar wires their
+     tab-switch buttons; statusbar reads state they render against) -->
+<script src="ui/toolbar.js"></script>
+<script src="ui/statusbar.js"></script>
+<script src="ui/moduleSwitch.js"></script>
+
+<!-- Boot -->
+<script src="main.js"></script>
+</body>
+</html>

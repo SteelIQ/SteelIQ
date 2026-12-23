@@ -1,0 +1,30 @@
+/* SteelIQ Footing Design & Detailing — shared schedule/instance shell and full CAD drawings. */
+.footing-only{display:none!important}
+body.mode-footing .col-only,body.mode-footing .stair-only,body.mode-footing .building-only,body.mode-footing .beam-only{display:none!important}
+body.mode-footing #workspace>:not(#footing-stage){display:none!important}
+body.mode-footing #panel-left,body.mode-footing #panel-right{display:flex}
+body.mode-footing #panel-left .footing-only,body.mode-footing #panel-right .footing-only{display:flex!important}
+body.mode-footing #panel-left .panel-header.footing-only,body.mode-footing #panel-right .panel-header.footing-only{display:flex!important}
+body.mode-footing #panel-left .panel-body.footing-only,body.mode-footing #panel-right .panel-body.footing-only{display:block!important}
+body.mode-footing #resizer-left,body.mode-footing #resizer-right{display:block}
+body.mode-footing #panel-left,body.mode-footing #panel-right{min-width:190px}
+body.mode-footing #footing-stage{display:flex!important}
+#footing-stage{flex:1;min-height:0;min-width:0;display:none;flex-direction:column;overflow:hidden;background:var(--bg-canvas);color:var(--text-primary)}
+.footing-tabs{flex-shrink:0;overflow-x:auto}.footing-tabs .ws-tab{white-space:nowrap}
+#footing-workstations{flex-shrink:0;display:flex!important;gap:3px;overflow-x:auto;flex-wrap:nowrap;padding:5px 7px;background:var(--bg-panel-alt)}
+#footing-workstations .cs-ws-btn{white-space:nowrap;font-size:10px;padding:5px 9px}
+.footing-workspace-pane{flex:1;min-height:0;overflow:auto;padding:16px 18px 30px;background:var(--bg-app)}
+.footing-drawing-toolbar,.footing-stage-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.footing-drawing-toolbar>div:first-child{display:flex;flex-direction:column;gap:5px}.footing-drawing-toolbar strong{font-size:12px}.footing-drawing-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.footing-cad-controls{display:flex;align-items:center;gap:4px;padding:3px 5px;border:1px solid var(--border);border-radius:7px;background:var(--bg-panel-alt)}.footing-cad-controls .btn{min-width:30px;padding:5px 8px}.footing-cad-controls label{display:inline-flex;align-items:center;gap:4px;padding:0 5px;color:var(--text-secondary);font-size:9px;white-space:nowrap}.footing-cad-controls input{margin:0;accent-color:var(--accent)}
+.footing-drawing-viewtabs{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}.footing-drawing-viewtabs button{padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-panel);font-size:10px;color:var(--text-secondary)}.footing-drawing-viewtabs button.active{border-color:var(--accent);background:var(--accent-dim);color:var(--text-primary)}
+#footing-drawing-host.footing-cad-stage,#footing-bbs-drawing-host.footing-cad-stage{position:relative!important;display:block!important;min-width:0;min-height:560px;height:min(70vh,860px);overflow:hidden;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-canvas);isolation:isolate}
+#footing-drawing-host .footing-cad-empty{position:absolute;z-index:4;inset:0;display:grid;place-items:center;padding:28px;color:var(--text-muted);font-size:12px;text-align:center;pointer-events:none}
+#footing-drawing-host #footing-fullsize-cad-viewport,#footing-bbs-drawing-host #footing-bbs-cad-viewport{position:absolute;z-index:1;inset:0;transform-origin:0 0}
+#footing-drawing-host #footing-fullsize-cad-viewport>svg,#footing-bbs-drawing-host #footing-bbs-cad-viewport>svg{display:block;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;overflow:visible}
+#footing-drawing-host #footing-fullsize-cad-grid-overlay,#footing-bbs-drawing-host #footing-bbs-cad-grid-overlay{z-index:0!important;pointer-events:none}
+.footing-stage-heading{padding-bottom:12px;border-bottom:1px solid var(--border)}.footing-stage-heading h2{font-size:18px;margin:0 0 4px}.footing-stage-heading p{font-size:11px;color:var(--text-muted);margin:0;line-height:1.45}
+.footing-bbs-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:6px 0 10px}.footing-bbs-toolbar>div{display:flex;gap:5px;flex-wrap:wrap}.footing-table-scroll{max-width:100%;overflow:auto}.footing-reinforcement-layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.footing-list-empty{padding:14px;color:var(--text-muted);font-size:10px}.footing-profile-note{padding:10px 12px;border-left:3px solid var(--accent);background:var(--bg-panel);font-size:10px;line-height:1.5;color:var(--text-secondary)}
+body.mode-footing #footing-drawing-stage,body.mode-footing #footing-analysis-stage,body.mode-footing #footing-design-stage,body.mode-footing #footing-reinforcement-stage,body.mode-footing #footing-bbs-stage,body.mode-footing #footing-report-stage{display:flex;flex-direction:column}
+#footing-stage [hidden]{display:none!important}
+@media(max-width:900px){body.mode-footing #panel-right{display:none}.footing-workspace-pane{padding:12px}.footing-stage-heading{align-items:flex-start;flex-direction:column}#footing-drawing-host.footing-cad-stage,#footing-bbs-drawing-host.footing-cad-stage{height:62vh;min-height:420px}}
+@media(max-width:700px){body.mode-footing #panel-left{width:190px!important;min-width:155px}.footing-workspace-pane{padding:9px}.footing-drawing-toolbar{align-items:flex-start;flex-direction:column}.footing-drawing-actions{width:100%}.footing-cad-controls{flex-wrap:wrap}}
+@media print{body.mode-footing #nav-rail,body.mode-footing #toolbar,body.mode-footing #panel-left,body.mode-footing #panel-right,body.mode-footing #statusbar,.footing-tabs,#footing-workstations,.footing-stage-heading button{display:none!important}body.mode-footing #workspace,body.mode-footing #footing-stage{display:block!important;overflow:visible!important}body.mode-footing .footing-workspace-pane{display:block!important;overflow:visible!important;break-after:page;background:white;color:black}}
