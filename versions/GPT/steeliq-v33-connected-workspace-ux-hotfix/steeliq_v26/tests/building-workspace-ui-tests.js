@@ -1,0 +1,138 @@
+/** Static checks for the Building Modeler primary and secondary workstation UI. */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = path.resolve(__dirname, '..');
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const js = fs.readFileSync(path.join(root, 'workspaces/building/buildingWorkspace.js'), 'utf8');
+const css = fs.readFileSync(path.join(root, 'css/building.css'), 'utf8');
+const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
+const moduleSwitch = fs.readFileSync(path.join(root, 'ui/moduleSwitch.js'), 'utf8');
+const structuralTypes = fs.readFileSync(path.join(root, 'modules/structural/structuralTypes.js'), 'utf8');
+const viewport = fs.readFileSync(path.join(root, 'workspaces/building/buildingViewport.js'), 'utf8');
+const columnProperties = fs.readFileSync(path.join(root, 'panel/propertiesPanel.js'), 'utf8');
+let pass = 0;
+function check(label, condition) { if (!condition) throw new Error(`FAIL: ${label}`); pass += 1; }
+const tabs = ['model', 'grids', 'elements', 'connectivity', 'analysis', 'takedown'];
+check('Building Modeler has the same primary-tab shell as the other modules', tabs.every((tab) => html.includes(`data-building-tab="${tab}"`)));
+check('New Project and Load Template actions appear immediately before Import and Export', html.indexOf('id="btn-new-project"') < html.indexOf('id="btn-load-template"') && html.indexOf('id="btn-load-template"') < html.indexOf('id="btn-import"') && html.indexOf('id="btn-import"') < html.indexOf('id="btn-export"'));
+check('project lifecycle modal has accessible title, body, footer and close control', ['project-modal','project-modal-title','project-modal-body','project-modal-footer','project-modal-close'].every((id) => html.includes(`id="${id}"`)));
+check('project template factory is loaded before the core state module', html.indexOf('modules/building/projectTemplates.js') < html.indexOf('core/state.js'));
+const toolbar = fs.readFileSync(path.join(root, 'ui/toolbar.js'), 'utf8');
+const state = fs.readFileSync(path.join(root, 'core/state.js'), 'utf8');
+const templates = fs.readFileSync(path.join(root, 'modules/building/projectTemplates.js'), 'utf8');
+check('project toolbar wires both lifecycle actions and modal confirmation', toolbar.includes("btn-new-project") && toolbar.includes("btn-load-template") && toolbar.includes('confirmProjectDialog'));
+check('new project clears selections and history before autosaving', state.includes('ProjectState.prototype.createNewProject') && state.includes('this._undoStack.length = 0') && state.includes('this._redoStack.length = 0'));
+check('empty saved column arrays are restored without demo seeding', state.includes('if (saved && Array.isArray(saved.columns))'));
+check('template catalogue replaces legacy models with the G+8 tower and G+4 institutional block', ['rcc-core-tower-g8','institutional-block-g4'].every((id) => templates.includes(id)) && ['empty-building','residential-g1','residential-g3'].every((id) => !templates.includes(id)));
+check('complex template quantities are derived from the structural grid topology', templates.includes('function deriveCounts(config)') && templates.includes('primaryBeamsPerLevel') && templates.includes('scheduleQuantities'));
+check('templates create schedules for all six modules and link their physical element families', ['makeColumnSchedules','makeStairSchedules','makeBeamSchedules','makeFootingSchedules','makeSlabSchedules','makeWallSchedules'].every((fn) => templates.includes(fn)) && ['designLinks: { column: definition.id }','designLinks: { beam: definition.id }','designLinks: { footing: footing.id }','designLinks: { slab: definition.id }','designLinks: { wall: walls[0].id }'].every((code) => templates.includes(code)));
+check('3D Model has Create & Edit and View & Display sub-workstations only', ['create', 'view'].every((tab) => html.includes(`data-building-workstation="${tab}"`)) && !html.includes('data-building-workstation="snapping"') && !html.includes('data-building-workstation="takedown"'));
+check('each primary tab has a matching content pane', tabs.every((tab) => html.includes(`data-building-pane="${tab}"`)));
+check('Project Explorer is a first-class Building Modeler workstation', html.includes('data-building-tab="explorer"') && html.includes('data-building-pane="explorer"') && js.includes("'explorer'") && js.includes("if (name === 'explorer') renderExplorer()"));
+check('Project Explorer content is hosted in the central workstation, not the left panel', html.indexOf('id="building-explorer"') > html.indexOf('id="building-stage"') && !html.includes('panel-body building-only" id="building-explorer"') && html.includes('id="building-grid-tree"') && html.includes('id="building-storey-tree"') && html.includes('id="building-element-tree"'));
+check('Building Modeler left pane hosts a compact uppercase Engineering Toolbox heading', html.includes('id="building-toolbox"') && html.includes('ENGINEERING TOOLBOX') && !html.includes('panel-title">Project Explorer'));
+check('create controls retain all five structural placement tools plus selection', ['select', 'column', 'beam', 'slab', 'wall', 'footing'].every((tool) => html.includes(`data-building-tool="${tool}"`)));
+check('modeler exposes a shared structural-profile selector', html.includes('id="building-element-profile"') && js.includes('renderProfileSelector'));
+check('one catalogue exposes column, beam, slab, wall and footing profile families', ['column:', 'beam:', 'slab:', 'wall:', 'footing:'].every((family) => structuralTypes.includes(family)));
+check('placement previews use the selected shared profile instead of generic boxes', viewport.includes('addProfilePreviewElement') && viewport.includes('previewProfileType'));
+check('slab ribs are generated along local axes for rotated slab geometry', viewport.includes('function addSlabRibs') && viewport.includes("element.profileType === 'waffle'"));
+check('core walls render as U-shaped extruded plan geometry', viewport.includes("element.profileType === 'core'") && viewport.includes('returnLength'));
+check('pile cap layouts support 2 through 9 piles', viewport.includes('pileLayouts') && viewport.includes('9: [['));
+check('column and beam renderers use canonical shared section outlines', viewport.includes('App.StructuralTypes.columnOutline') && viewport.includes('App.StructuralTypes.beamOutline'));
+check('column extrusion is anchored at its base storey rather than shifted upward by half its height', viewport.includes('mesh.position.set(element.x, bottom.elevation, element.y)'));
+check('invalid custom/L/T columns and non-rectangular beams do not silently render as rectangular boxes', viewport.includes("['custom', 'circular', 'polygon', 'lshape', 'tshape'].includes(element.profileType)") && viewport.includes("['t-beam', 'l-beam', 'inverted-t'].includes(element.profileType)"));
+check('sloped and stepped footings use profile dimensions without silently clamping invalid shapes', viewport.includes('topX <= element.widthX') && viewport.includes('stepX <= element.widthX'));
+check('pile-cap pile locations rotate with the footing profile', viewport.includes('pileRotation') && viewport.includes('worldX = cos * localX + sin * localZ'));
+check('ribbed and waffle slab previews use actual profile ribs', viewport.includes('addSlabRibs(group, corners') && viewport.includes('ribSpacing'));
+check('core and retaining walls generate their distinct profile geometry', viewport.includes('returnLength') && viewport.includes('baseWidth') && viewport.includes("element.profileType === 'core'"));
+check('Column Design type options are sourced through the shared catalogue API', columnProperties.includes("StructuralTypes.list('column')"));
+check('inspector edits write profile parameters back into the canonical section record', js.includes('applyToElement(target, target.type, target.typeDefinitionId, true)'));
+check('Snap & Align controls are grouped inside Create & Edit', html.includes('SNAP &amp; ALIGN') && html.includes('data-building-snap-toggle="grid"') && html.includes('data-building-snap-toggle="nodes"') && html.indexOf('data-building-snap-toggle="grid"') < html.indexOf('data-building-workstation-panel="view"'));
+check('View & Display exposes physical, analytical, overlay and visual-load representations', ['physical', 'analytical', 'overlay', 'visual-load'].every((mode) => html.includes(`data-building-view="${mode}"`)) && state.includes("'visual-load'"));
+check('Load Take-down is a top-level workstation with its result data in the central pane', html.includes('data-building-tab="takedown"') && html.includes('data-building-pane="takedown"') && html.indexOf('id="takedown-root"') > html.indexOf('id="building-stage"') && !html.includes('data-building-workstation-panel="takedown"') && js.includes("'takedown'"));
+check('Visual Load mode computes a factored-load colour scale and retains element picking', viewport.includes('function calculateVisualLoads(source)') && viewport.includes('function visualLoadColor(load, maxLoad)') && viewport.includes("mode === 'visual-load'") && viewport.includes('getVisualLoadSummary'));
+check('Visual Load legend is shown only for visual-load representation', html.includes('id="building-load-legend"') && js.includes("currentModel().viewMode !== 'visual-load'") && html.includes('building-load-legend-max'));
+check('Undo Point and Cancel Command remain readable and fixed in the toolbox footer', html.includes('aria-label="Undo last placement point"') && html.includes('aria-label="Cancel active placement command"') && css.includes('min-height: 36px') && css.includes('min-width: 86px') && js.includes('toolboxUndo.disabled = placementPoints.length === 0'));
+check('grid and level manager has live rendering hosts', html.includes('id="building-grid-manager"') && html.includes('data-building-action="add-storey"'));
+check('element schedule and show-in-3D actions have delegated event handlers', html.includes('id="building-elements-manager"') && js.includes('data-building-show-element') && js.includes('data-building-data-element'));
+check('connectivity and analytical panes preserve existing registry and validation operations', html.includes('id="building-connections-manager"') && html.includes('id="building-generate-analytical"') && html.includes('id="building-validation-summary"'));
+check('workstation controls are managed by tab state and are hidden outside Model', js.includes('function setBuildingTab(name)') && js.includes('function setBuildingWorkstation(name)') && js.includes("$('building-model-workstations').hidden = !isModel"));
+check('main column tab handler no longer captures Building Modeler tabs', main.includes("document.querySelectorAll('.ws-tab[data-tab]')"));
+check('Building Modeler panes and data tabs have consistent hidden-state styling', css.includes('#building-stage [hidden]') && css.includes('.building-pane[hidden]') && css.includes('.building-data-pane'));
+check('functional 3D and 2D workstation controls are mounted inside the left Toolbox', html.indexOf('id="building-workstation-controls"') < html.indexOf('id="building-stage"') && html.indexOf('id="building-plan-controls"') < html.indexOf('id="building-stage"'));
+check('toolbox selection actions refresh whenever model selection changes', js.includes("App.bus.on('building:selected', () => { renderExplorer(); renderInspector(); renderCanvas(); renderToolbox(); });") && js.includes('function duplicateSelected()') && js.includes('function deleteSelected()'));
+check('toolbox includes construction-grid visibility and standard camera presets', html.includes('id="building-show-construction-grid"') && ['top','front','side','back','iso'].every((preset) => html.includes(`data-building-camera="${preset}"`)));
+check('toolbox uses a compact inline SVG mark rather than oversized branding', /class=\"building-toolbox-mark\"[^>]*>[\s\S]*?<svg viewBox=\"0 0 16 16\"/.test(html));
+check('all 3D creation commands use explicit inline SVG icons and readable labels', ['select','column','beam','slab','wall','footing'].every((tool) => { const start = html.indexOf(`data-building-tool="${tool}"`); return start >= 0 && html.slice(start, html.indexOf('</button>', start)).includes('<svg class="toolbox-icon"') && html.slice(start, html.indexOf('</button>', start)).includes('<span>'); }));
+check('2D plan commands use inline SVG tool symbols', ['select','column','beam','slab','wall','footing'].every((tool) => { const start = html.indexOf(`data-building-plan-tool="${tool}"`); return start >= 0 && html.slice(start, html.indexOf('</button>', start)).includes('<svg class="toolbox-icon"'); }));
+check('selection and command actions are pinned after the scrollable workstations', html.indexOf('id=\"building-plan-controls\"') < html.indexOf('class=\"building-toolbox-footer\"') && html.indexOf('class=\"building-toolbox-footer\"') < html.indexOf('</section>\n    </aside>'));
+check('runtime context tools render real SVG icons and accessible command state', js.includes('function toolboxIcon(name)') && js.includes('toolboxIcon(tool)') && js.includes('aria-pressed=\"${activeTool === tool'));
+check('toolbox current-selection card is hidden until a physical element is selected', html.includes('id="building-toolbox-current-selection" hidden') && js.includes('selectionCard.hidden = !selected') && js.includes('building-toolbox-selection-state'));
+check('toolbox visibility is controlled by the active module and hidden outside Building Modeler', html.includes('id="building-toolbox" class="building-only" aria-label="Contextual engineering toolbox" hidden') && moduleSwitch.includes('toolbox.hidden = !building') && css.includes('#building-toolbox[hidden] { display: none !important; }'));
+check('toolbox uses compact uppercase module-style branding and a small SVG glyph', html.includes('ENGINEERING TOOLBOX') && /class="building-toolbox-mark"[\s\S]*?<svg viewBox="0 0 16 16"/.test(html) && css.includes('width: 13px; height: 13px;') && css.includes('text-transform: uppercase'));
+
+check('shared inspector offers one generic linked-design selector for all six element families', ['column:', 'beam:', 'footing:', 'slab:', 'wall:', 'stair:'].every((entry) => js.includes(entry)) && js.includes('id=\"building-prop-design-definition\"') && js.includes('state.setBuildingElementDesignLink(element.type, element.id, nextLink)'));
+check('linked geometry is read-only and family schedule names are shown in the common inspector', js.includes('const profileLocked = !!linkedDefinition') && js.includes('Design schedule:') && js.includes('if (!nextLink || !linkChanged)'));
+check('changing a link does not write pre-link geometry fields over the newly linked schedule geometry', js.includes('A newly linked design definition owns section dimensions') && js.includes('if (!nextLink || !linkChanged)'));
+check('model browser rows identify linked design schedules or explicitly mark unlinked physical elements', js.includes('UNLINKED') && js.includes('record.designTypeName'));
+
+
+check('Project Explorer includes persistent global search and structural-family filters', html.includes('id=\"building-explorer-search\"') && html.includes('id=\"building-explorer-family-filter\"') && js.includes("$('building-explorer-search').addEventListener('input', renderExplorer)") && js.includes("$('building-explorer-family-filter').addEventListener('change', renderExplorer)"));
+check('Project Explorer search resolves mark, profile, design type, ID, grid and storey context', js.includes('record && record.positionName') && js.includes('baseLevel && baseLevel.shortName') && js.includes('designTypeName') && js.includes('searchable.includes(search)'));
+check('Project Explorer uses real inline SVG element-family icons and accessible selected state', js.includes('${toolboxIcon(element.type)}') && js.includes('aria-pressed=\"${selected === element.id'));
+check('Project Explorer reports filtered result counts and a useful no-match state', js.includes('filteredElements.length} / ${m.physicalElements.length}') && js.includes('No physical elements match this search or family filter.'));
+const scheduleStart = js.indexOf('function renderElementSchedule()');
+const scheduleEnd = js.indexOf('function renderConnectionsManager()', scheduleStart);
+const scheduleSource = scheduleStart >= 0 && scheduleEnd > scheduleStart ? js.slice(scheduleStart, scheduleEnd) : '';
+check('element schedule resolves each structural registry record inside the item renderer before using its design type', /items\.map\(\(element\) => \{\s*const record = App\.StructuralRegistry \? App\.StructuralRegistry\.getElement\(m, element\.id\) : null;[\s\S]*?const linkedType = record && record\.designTypeName/.test(scheduleSource));
+
+// Execute the actual schedule renderer against a mixed-family model so a
+// missing per-element registry lookup is caught as a runtime ReferenceError.
+const scheduleModel = {
+  selectedElementId: 'column-1',
+  physicalElements: [
+    { id: 'column-1', type: 'column', name: 'C1', baseStoreyId: 'L0', topStoreyId: 'L1', width: 300, depth: 450 },
+    { id: 'beam-1', type: 'beam', name: 'B1', start: { x: 0, y: 0, z: 0 }, end: { x: 4000, y: 0, z: 0 }, width: 300, depth: 600 },
+    { id: 'slab-1', type: 'slab', name: 'S1', storeyId: 'L1', thickness: 150, corners: [{}, {}, {}, {}] },
+    { id: 'wall-1', type: 'wall', name: 'W1', baseStoreyId: 'L0', topStoreyId: 'L1', start: { x: 0, y: 0 }, end: { x: 3000, y: 0 }, thickness: 200 },
+    { id: 'footing-1', type: 'footing', name: 'F1', widthX: 1800, widthY: 1800, thickness: 500 },
+    { id: 'stair-1', type: 'stair', name: 'ST1', designLinks: { stair: 'stair-design-1' }, baseStoreyId: 'L0', topStoreyId: 'L1' },
+  ],
+};
+const scheduleRecords = new Map([
+  ['column-1', { designTypeName: 'Column Schedule C1' }],
+  ['slab-1', { designTypeName: 'Slab Schedule S1' }],
+  ['wall-1', { designTypeName: 'Wall Schedule W1' }],
+  ['footing-1', { designTypeName: 'Footing Schedule F1' }],
+  ['stair-1', { designTypeName: 'Stair Schedule ST1' }],
+]);
+const scheduleNodes = {
+  'building-elements-total': { textContent: '' },
+  'building-elements-manager': { innerHTML: '' },
+};
+const scheduleContext = {
+  App: {
+    StructuralRegistry: { getElement: (_model, id) => scheduleRecords.get(id) || null },
+    StructuralTypes: { label: (type) => type.toUpperCase() },
+  },
+  state: { getStair: () => ({ name: 'Dog-legged Stair' }) },
+  currentModel: () => scheduleModel,
+  $: (id) => scheduleNodes[id],
+  esc: (value) => String(value == null ? '' : value),
+  fmt: (value) => String(Number(value || 0)),
+  storeyById: (id) => ({ id, shortName: id, elevation: id === 'L1' ? 3000 : 0 }),
+  displayElementName: (element) => element.name || element.type,
+};
+let scheduleRuntimeError = null;
+try {
+  vm.runInNewContext(`${scheduleSource}\nrenderElementSchedule();`, scheduleContext, { timeout: 1000 });
+} catch (error) {
+  scheduleRuntimeError = error;
+}
+const renderedSchedule = scheduleNodes['building-elements-manager'].innerHTML;
+check('element schedule renders linked and unlinked members across all six families without a runtime ReferenceError', !scheduleRuntimeError && scheduleNodes['building-elements-total'].textContent === '6 elements' && ['Column Schedule C1', 'UNLINKED', 'Slab Schedule S1', 'Wall Schedule W1', 'Footing Schedule F1', 'Dog-legged Stair'].every((value) => renderedSchedule.includes(value)));
+
+console.log(`Building workstation UI checks: ${pass} passed, 0 failed`);
+

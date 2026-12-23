@@ -1,0 +1,323 @@
+/**
+ * Building placement command definitions and point-to-geometry helpers.
+ * Kept DOM/Three.js independent so command sequences can be regression-tested.
+ */
+(function (global) {
+  'use strict';
+
+  const COMMANDS = {
+    column: { label: 'Column', requiredPoints: 1, prompts: ['Specify column insertion point'] },
+    beam: { label: 'Beam', requiredPoints: 2, prompts: ['Specify beam start point', 'Specify beam end point'] },
+    slab: { label: 'Slab', requiredPoints: 3, prompts: ['Specify first slab corner', 'Specify adjacent slab corner', 'Specify opposite (diagonal) slab corner'] },
+    wall: { label: 'Shear wall', requiredPoints: 3, prompts: ['Specify wall reference-face start', 'Specify wall reference-face end', 'Specify the side for wall thickness'] },
+    footing: { label: 'Footing', requiredPoints: 2, prompts: ['Specify first footing corner', 'Specify opposite footing corner'] },
+  };
+
+  function getCommand(tool) { return COMMANDS[tool] || null; }
+
+  function getPrompt(tool, pointsPlaced) {
+    const command = getCommand(tool);
+    if (!command) return '';
+    const index = Math.min(Math.max(0, Number(pointsPlaced) || 0), command.requiredPoints - 1);
+    return command.prompts[index];
+  }
+
+  function isComplete(tool, points) {
+    const command = getCommand(tool);
+    return !!command && Array.isArray(points) && points.length >= command.requiredPoints;
+  }
+
+  function createSlabCorners(points, elevation) {
+    if (!Array.isArray(points) || points.length !== 3) throw new Error('A slab requires three points.');
+    const [a, b, c] = points;
+    const abx = Number(b.x) - Number(a.x), aby = Number(b.y) - Number(a.y);
+    const acx = Number(c.x) - Number(a.x), acy = Number(c.y) - Number(a.y);
+    const cross = abx * acy - aby * acx;
+    if (![a.x, a.y, b.x, b.y, c.x, c.y].every(Number.isFinite) || Math.abs(cross) < 1) {
+      throw new Error('The third slab point must not lie on the first edge.');
+    }
+    const z = Number(elevation) || 0;
+    const d = { x: Number(a.x) + Number(c.x) - Number(b.x), y: Number(a.y) + Number(c.y) - Number(b.y), z };
+    return [a, b, c, d].map((p) => ({ x: Number(p.x), y: Number(p.y), z }));
+  }
+
+
+  /** Three-point wall placement. P1–P2 define the reference face and P3
+   *  selects which side receives the physical wall thickness. The stored
+   *  reference face remains stable if the linked schedule thickness changes. */
+  function createWallFromThreePoints(points, thickness) {
+    if (!Array.isArray(points) || points.length !== 3) throw new Error('A shear wall requires three points.');
+    const [a, b, side] = points;
+    if (![a.x, a.y, b.x, b.y, side.x, side.y].every((value) => Number.isFinite(Number(value)))) {
+      throw new Error('Specify three valid wall placement points.');
+    }
+    const ax = Number(a.x), ay = Number(a.y), bx = Number(b.x), by = Number(b.y);
+    const sx = Number(side.x), sy = Number(side.y);
+    const dx = bx - ax, dy = by - ay;
+    const length = Math.hypot(dx, dy);
+    const wallThickness = Number(thickness);
+    if (length < 100) throw new Error('Wall reference-face length must be at least 100 mm.');
+    if (!Number.isFinite(wallThickness) || wallThickness < 100) throw new Error('Wall thickness must be at least 100 mm.');
+    let nx = -dy / length, ny = dx / length;
+    const signedOffset = (sx - ax) * nx + (sy - ay) * ny;
+    if (Math.abs(signedOffset) < Math.max(10, wallThickness * 0.1)) {
+      throw new Error('The third point must be clearly on one side of the wall reference face.');
+    }
+    if (signedOffset < 0) { nx *= -1; ny *= -1; }
+    const half = wallThickness / 2;
+    const z0 = Number.isFinite(Number(a.z)) ? Number(a.z) : 0;
+    const z1 = Number.isFinite(Number(b.z)) ? Number(b.z) : z0;
+    const referenceStart = { x: ax, y: ay, z: z0 };
+    const referenceEnd = { x: bx, y: by, z: z1 };
+    return {
+      start: { x: ax + nx * half, y: ay + ny * half, z: z0 },
+      end: { x: bx + nx * half, y: by + ny * half, z: z1 },
+      thickness: wallThickness,
+      wallPlacement: {
+        method: 'three-point-reference-face', referenceStart, referenceEnd,
+        normal: { x: nx, y: ny }, sidePoint: { x: sx, y: sy },
+      },
+    };
+  }
+
+
+
+  function wallFootprint(start, end, thickness) {
+    const dx = Number(end.x) - Number(start.x), dy = Number(end.y) - Number(start.y);
+    const length = Math.hypot(dx, dy);
+    const t = Number(thickness);
+    if (!(length > 1e-9 && Number.isFinite(t) && t > 0)) return [];
+    const nx = -dy / length * t / 2;
+    const ny = dx / length * t / 2;
+    return [
+      { x: Number(start.x) + nx, y: Number(start.y) + ny },
+      { x: Number(end.x) + nx, y: Number(end.y) + ny },
+      { x: Number(end.x) - nx, y: Number(end.y) - ny },
+      { x: Number(start.x) - nx, y: Number(start.y) - ny },
+    ];
+  }
+
+  /**
+   * Canonical plan footprint for a physical wall. Every consumer (3D, 2D,
+   * validation and clash checks) uses this same polygon so reference-face
+   * placement cannot drift because of a second, independent thickness offset.
+   *
+   * Three-point walls keep the picked P1-P2 face in wallPlacement and derive
+   * the opposite face by the selected unit normal. Legacy walls remain centred
+   * on start/end. Core walls are represented as one concave U-shaped polygon.
+   */
+  function wallElementFootprint(element) {
+    if (!element || !element.start || !element.end) return [];
+    const thickness = Number(element.thickness || (element.sectionParameters && element.sectionParameters.thickness));
+    if (!(Number.isFinite(thickness) && thickness > 0)) return [];
+
+    const placement = element.wallPlacement || null;
+    const a = placement && placement.referenceStart ? placement.referenceStart : element.start;
+    const b = placement && placement.referenceEnd ? placement.referenceEnd : element.end;
+    const dx = Number(b.x) - Number(a.x), dy = Number(b.y) - Number(a.y);
+    const length = Math.hypot(dx, dy);
+    if (!(length > 1e-6)) return [];
+    const ux = dx / length, uy = dy / length;
+    let nx = -uy, ny = ux;
+    if (placement && placement.normal) {
+      const normalLength = Math.hypot(Number(placement.normal.x), Number(placement.normal.y));
+      if (normalLength > 1e-9) {
+        nx = Number(placement.normal.x) / normalLength;
+        ny = Number(placement.normal.y) / normalLength;
+      }
+    }
+
+    if (element.profileType === 'core') {
+      const returnLength = Number(element.sectionParameters && element.sectionParameters.returnLength) || 1500;
+      if (!(returnLength > 0 && length > thickness * 2)) return [];
+      const along = (point, distance) => ({ x: Number(point.x) + ux * distance, y: Number(point.y) + uy * distance });
+      const offset = (point, distance) => ({ x: Number(point.x) + nx * distance, y: Number(point.y) + ny * distance });
+      const aInner = along(a, thickness), bInner = along(b, -thickness);
+      return [
+        { x: Number(a.x), y: Number(a.y) },
+        { x: Number(b.x), y: Number(b.y) },
+        offset(b, thickness),
+        offset(bInner, thickness),
+        offset(bInner, thickness + returnLength),
+        offset(aInner, thickness + returnLength),
+        offset(aInner, thickness),
+        offset(a, thickness),
+      ];
+    }
+
+    if (placement && placement.referenceStart && placement.referenceEnd) {
+      return [
+        { x: Number(a.x), y: Number(a.y) },
+        { x: Number(b.x), y: Number(b.y) },
+        { x: Number(b.x) + nx * thickness, y: Number(b.y) + ny * thickness },
+        { x: Number(a.x) + nx * thickness, y: Number(a.y) + ny * thickness },
+      ];
+    }
+    return wallFootprint(element.start, element.end, thickness);
+  }
+  /**
+   * Convex pieces used for clash tests. A U/core wall is concave, so applying
+   * the Separating Axis Theorem to its outline as if it were convex can report
+   * false clashes (or miss a real one). Decompose its web and two returns into
+   * three rectangles while retaining wallElementFootprint() as the display
+   * outline shared by 2D and 3D.
+   */
+  function wallElementCollisionFootprints(element) {
+    const outline = wallElementFootprint(element);
+    if (outline.length < 3) return [];
+    if (!element || element.profileType !== 'core') return [outline];
+    const placement = element.wallPlacement || null;
+    const a = placement && placement.referenceStart ? placement.referenceStart : element.start;
+    const b = placement && placement.referenceEnd ? placement.referenceEnd : element.end;
+    const thickness = Number(element.thickness || (element.sectionParameters && element.sectionParameters.thickness));
+    const dx = Number(b.x) - Number(a.x), dy = Number(b.y) - Number(a.y);
+    const length = Math.hypot(dx, dy);
+    if (!(length > thickness * 2 && thickness > 0)) return [];
+    const ux = dx / length, uy = dy / length;
+    let nx = -uy, ny = ux;
+    if (placement && placement.normal) {
+      const nl = Math.hypot(Number(placement.normal.x), Number(placement.normal.y));
+      if (nl > 1e-9) { nx = Number(placement.normal.x) / nl; ny = Number(placement.normal.y) / nl; }
+    }
+    const returnLength = Number(element.sectionParameters && element.sectionParameters.returnLength) || 1500;
+    const along = (point, distance) => ({ x: Number(point.x) + ux * distance, y: Number(point.y) + uy * distance });
+    const offset = (point, distance) => ({ x: Number(point.x) + nx * distance, y: Number(point.y) + ny * distance });
+    const aIn = along(a, thickness), bIn = along(b, -thickness);
+    return [
+      [ { x:Number(a.x), y:Number(a.y) }, { x:Number(b.x), y:Number(b.y) }, offset(b, thickness), offset(a, thickness) ],
+      [ offset(a, thickness), offset(aIn, thickness), offset(aIn, thickness + returnLength), offset(a, thickness + returnLength) ],
+      [ offset(bIn, thickness), offset(b, thickness), offset(b, thickness + returnLength), offset(bIn, thickness + returnLength) ],
+    ];
+  }
+
+  function rectangleFootprint(center, width, depth, rotation = 0) {
+    const angle = Number(rotation || 0) * Math.PI / 180, c = Math.cos(angle), s = Math.sin(angle);
+    return [[-width/2,-depth/2],[width/2,-depth/2],[width/2,depth/2],[-width/2,depth/2]].map(([x,y]) => ({
+      x: Number(center.x) + x*c - y*s,
+      y: Number(center.y) + x*s + y*c,
+    }));
+  }
+  function projectPolygon(points, axis) {
+    const values = points.map((point) => point.x * axis.x + point.y * axis.y);
+    return { min: Math.min(...values), max: Math.max(...values) };
+  }
+  function polygonsOverlap(a, b, tolerance = 2) {
+    if (!a || !b || a.length < 3 || b.length < 3) return false;
+    for (const polygon of [a, b]) {
+      for (let i = 0; i < polygon.length; i += 1) {
+        const p = polygon[i], q = polygon[(i + 1) % polygon.length];
+        const dx = q.x - p.x, dy = q.y - p.y, length = Math.hypot(dx, dy);
+        if (length < 1e-9) continue;
+        const axis = { x: -dy / length, y: dx / length };
+        const pa = projectPolygon(a, axis), pb = projectPolygon(b, axis);
+        if (pa.max <= pb.min + tolerance || pb.max <= pa.min + tolerance) return false;
+      }
+    }
+    return true;
+  }
+  function slabVerticalRange(element) {
+    const corners = element && Array.isArray(element.corners) ? element.corners : [];
+    if (corners.length < 3 || !corners.every((point) => Number.isFinite(Number(point.z)))) return null;
+    const top = corners.reduce((sum, point) => sum + Number(point.z), 0) / corners.length;
+    const thickness = Number(element.thickness || (element.sectionParameters && element.sectionParameters.thickness));
+    if (!(Number.isFinite(top) && Number.isFinite(thickness) && thickness > 0)) return null;
+    return { bottom: top - thickness, top, thickness };
+  }
+
+  function elementVerticalRange(element, model) {
+    const levels = model && model.storeys || [];
+    const level = (id) => levels.find((item) => item.id === id);
+    if (element.type === 'column' || element.type === 'wall' || element.type === 'stair') {
+      const a = level(element.baseStoreyId), b = level(element.topStoreyId);
+      return a && b ? [Math.min(Number(a.elevation), Number(b.elevation)), Math.max(Number(a.elevation), Number(b.elevation))] : null;
+    }
+    if (element.type === 'beam') {
+      // Beam start/end Z is the top-of-beam / floor datum. Concrete depth
+      // therefore extends downward from that reference elevation.
+      const top = Number(element.start && element.start.z);
+      const depth = Math.max(1, Number(element.depth) || 1);
+      return Number.isFinite(top) ? [top - depth, top] : null;
+    }
+    return null;
+  }
+  function columnPlanFootprint(column) {
+    const outline = global.App && global.App.StructuralTypes && global.App.StructuralTypes.columnOutline(column);
+    if (Array.isArray(outline) && outline.length >= 3) {
+      const angle = Number(column.rotation || 0) * Math.PI / 180, c = Math.cos(angle), s = Math.sin(angle);
+      return outline.map(([x,y]) => ({ x: Number(column.x) + x*c-y*s, y: Number(column.y) + x*s+y*c }));
+    }
+    return rectangleFootprint(column, Number(column.width) || 300, Number(column.depth) || 300, column.rotation);
+  }
+  function beamPlanFootprint(beam) {
+    const a = beam.start, b = beam.end;
+    if (!a || !b) return [];
+    const dx = Number(b.x)-Number(a.x), dy = Number(b.y)-Number(a.y), length = Math.hypot(dx,dy);
+    if (length < 1) return [];
+    const half = Math.max(1, Number(beam.width) || Number(beam.sectionParameters && beam.sectionParameters.webWidth) || 230) / 2;
+    const nx = -dy/length*half, ny = dx/length*half;
+    return [{x:Number(a.x)+nx,y:Number(a.y)+ny},{x:Number(b.x)+nx,y:Number(b.y)+ny},{x:Number(b.x)-nx,y:Number(b.y)-ny},{x:Number(a.x)-nx,y:Number(a.y)-ny}];
+  }
+  /** Checks the placed wall's full physical footprint, not just its centreline.
+   *  It rejects out-of-envelope placement and plan collisions with columns,
+   *  beams at intermediate elevations, and other overlapping wall panels. */
+  function validateWallPlacement(model, placement, baseStoreyId, topStoreyId) {
+    const errors = [], warnings = [];
+    if (!model || !placement || !placement.start || !placement.end) return { valid: false, errors: ['Wall placement geometry is incomplete.'], warnings, polygon: [] };
+    const thickness = Number(placement.thickness);
+    // Keep the selected profile and its complete geometry parameters during
+    // validation. Core walls have a U-shaped footprint, not just a straight
+    // panel, and every return must be checked against the model envelope.
+    const proposedElement = Object.assign({ type: 'wall' }, placement, { thickness });
+    const polygon = wallElementFootprint(proposedElement);
+    const proposedPieces = wallElementCollisionFootprints(proposedElement);
+    const gx = model.grids && model.grids.x || [], gy = model.grids && model.grids.y || [];
+    if (gx.length && gy.length) {
+      const minX = Math.min(...gx.map((grid) => Number(grid.position))), maxX = Math.max(...gx.map((grid) => Number(grid.position)));
+      const minY = Math.min(...gy.map((grid) => Number(grid.position))), maxY = Math.max(...gy.map((grid) => Number(grid.position)));
+      if (polygon.some((point) => point.x < minX - 1 || point.x > maxX + 1 || point.y < minY - 1 || point.y > maxY + 1)) {
+        errors.push('The full wall thickness extends outside the building grid envelope. Move the reference face inward or choose the other thickness side.');
+      }
+    }
+    const levels = model.storeys || [];
+    const base = levels.find((level) => level.id === baseStoreyId), top = levels.find((level) => level.id === topStoreyId);
+    if (!base || !top || Number(top.elevation) <= Number(base.elevation)) errors.push('Select a valid base and top storey for the wall.');
+    const z0 = base ? Number(base.elevation) : -Infinity, z1 = top ? Number(top.elevation) : Infinity;
+    (model.physicalElements || []).forEach((element) => {
+      if (!['column', 'beam', 'wall'].includes(element.type)) return;
+      const range = elementVerticalRange(element, model);
+      if (!range) return;
+      const verticalOverlap = element.type === 'beam'
+        // A beam whose top datum is an internal floor crosses this wall span.
+        // Beams at the wall's base/top datum are permitted to frame into it.
+        ? range[1] > z0 + 2 && range[1] < z1 - 2
+        : Math.min(z1, range[1]) - Math.max(z0, range[0]) > 2;
+      if (!verticalOverlap) return;
+      let otherPieces = [];
+      if (element.type === 'column') otherPieces = [columnPlanFootprint(element)];
+      else if (element.type === 'beam') otherPieces = [beamPlanFootprint(element)];
+      else if (element.type === 'wall' && element.start && element.end) otherPieces = wallElementCollisionFootprints(element);
+      if (proposedPieces.some((proposedPiece) => otherPieces.some((otherPiece) => polygonsOverlap(proposedPiece, otherPiece, 2)))) {
+        errors.push(`${element.name || element.type} overlaps the proposed wall footprint. Adjust the wall line so the member connects at an edge instead of occupying the same concrete volume.`);
+      }
+    });
+    return { valid: errors.length === 0, errors, warnings, polygon };
+  }
+
+  function createFootingFromCorners(first, opposite) {
+    if (!first || !opposite || ![first.x, first.y, opposite.x, opposite.y].every(Number.isFinite)) {
+      throw new Error('Specify two valid footing corners.');
+    }
+    const widthX = Math.abs(Number(opposite.x) - Number(first.x));
+    const widthY = Math.abs(Number(opposite.y) - Number(first.y));
+    if (widthX < 100 || widthY < 100) throw new Error('Footing width and length must each be at least 100 mm.');
+    return {
+      x: (Number(first.x) + Number(opposite.x)) / 2,
+      y: (Number(first.y) + Number(opposite.y)) / 2,
+      widthX,
+      widthY,
+    };
+  }
+
+  global.App = global.App || {};
+  global.App.BuildingPlacement = { COMMANDS, getCommand, getPrompt, isComplete, createSlabCorners, createWallFromThreePoints, validateWallPlacement, createFootingFromCorners, wallFootprint, wallElementFootprint, wallElementCollisionFootprints, slabVerticalRange, polygonsOverlap, beamVerticalRange: (beam) => elementVerticalRange(beam, { storeys: [] }) };
+})(window);
