@@ -1,0 +1,25 @@
+SteelIQ v49 — Verification Results
+Version folder: versions/GPT/steeliq-v49-toolbar-left-pane-cleanup/
+Base: SteelIQ v48 Level-Aware Structural Modelling
+
+UI cleanup:
+  Main toolbar New Column / Beam / Slab / Footing / RCC Wall / Staircase action hidden.
+  Module-local Add actions remain in their respective left schedules.
+  Building Modeler element-creation tools remain available in Create & Edit.
+  Duplicate and Delete toolbar actions remain available.
+  Schedule root lists (Column, Staircase, Beam, Footing, Slab, Wall) have explicit list-style, margin, padding, width and box-sizing rules.
+  Browser-default 40px UL indentation is removed; nested physical instance rows retain their intentional hierarchy inset.
+
+Automated regression:
+  node tests/all.js
+  41/41 suites passed.
+  Focused v49 UI cleanup checks: 11 passed.
+
+Static validation:
+  JavaScript syntax: 155 files passed node --check.
+  index.html IDs: 426 total, no duplicates.
+  Module-local Add controls: all six present.
+
+Not performed:
+  Live visual/browser test: Playwright is not installed in this environment.
+  GitHub push/deployment.

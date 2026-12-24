@@ -1,0 +1,3 @@
+SteelIQ v47
+Shared Left Snap Interface & Active-Level Sub-workstations
+Base: v46

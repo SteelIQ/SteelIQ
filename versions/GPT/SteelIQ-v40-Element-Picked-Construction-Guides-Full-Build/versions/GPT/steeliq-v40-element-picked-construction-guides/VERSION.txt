@@ -1,0 +1,4 @@
+SteelIQ v40 — Element-Picked Construction Guides
+Source baseline: SteelIQ v39 full application ZIP (which was built from the user-supplied v38 source archive).
+Build folder: versions/GPT/steeliq-v40-element-picked-construction-guides/
+Previous versions are retained unchanged.

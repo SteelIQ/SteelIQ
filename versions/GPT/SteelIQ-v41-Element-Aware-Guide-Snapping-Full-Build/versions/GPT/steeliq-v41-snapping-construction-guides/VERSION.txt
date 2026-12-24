@@ -1,0 +1,4 @@
+SteelIQ v41 — Element-Aware Construction Guide Snapping
+Source baseline: user-approved SteelIQ v40 full application ZIP.
+Build folder: versions/GPT/steeliq-v41-snapping-construction-guides/
+Previous versions are retained unchanged.

@@ -1,0 +1,12 @@
+SteelIQ v45 — Selected Element Move Scope Fix
+Source baseline: SteelIQ v44 — Advanced 3D Element Insertion & Modification.
+Build folder: versions/GPT/steeliq-v45-selected-element-move-fix/
+Previous versions are retained unchanged.
+
+Primary changes:
+- Move affects only the selected element by default; this prevents a connected analytical component from moving the entire building unintentionally.
+- Optional connected-structure movement is unchecked by default and explicitly describes that all connected members may move together.
+- Added BuildingModel.getMoveElementIds() as the centralized move-scope resolver.
+- Preview text, command title and completion feedback report the actual move scope.
+- Existing XY translation, stable IDs, design-link preservation, grid-reference clearing, calculation invalidation and analytical-stale handling are preserved.
+- Move remains XY-plan only in this version; vertical movement is not added.

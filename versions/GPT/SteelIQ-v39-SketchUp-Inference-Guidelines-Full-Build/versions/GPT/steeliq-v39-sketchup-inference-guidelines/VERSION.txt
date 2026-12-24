@@ -1,0 +1,5 @@
+SteelIQ v39 — SketchUp-style Inference Guidelines
+
+Full version folder built from the user-supplied v38 ZIP baseline.
+Create & Edit includes an Inference Guides command (default ON, G shortcut).
+No changes were made to the original uploaded ZIP.

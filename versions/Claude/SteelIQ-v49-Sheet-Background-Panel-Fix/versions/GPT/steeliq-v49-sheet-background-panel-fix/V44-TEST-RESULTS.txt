@@ -1,0 +1,22 @@
+SteelIQ v44 — Verification Results
+==================================
+
+Automated regression: PASS — 37/37 suites passed (node tests/all.js)
+Focused v44 element-editing suite: PASS — 24 passed, 0 failed
+JavaScript syntax: PASS — 151 JavaScript files parsed, 0 syntax errors
+
+Coverage includes:
+- Connected component discovery through shared analytical joints
+- Column-to-footing support-centroid grouping
+- XY translation of columns, beams, slabs/openings and walls/reference geometry
+- Preservation of IDs and storey elevations
+- Clearing stale grid references
+- Invalidating cached element design results after translation
+- Move command, connected-group toggle, shortcut and viewport preview integration
+
+Not verified in this package run:
+- Live browser interaction and WebGL rendering
+- Manual verification of every element type in a real user project
+- GitHub commit/push or hosted deployment
+
+Move limitation: global XY translation only; vertical elevation moves are not implemented.

@@ -1,0 +1,10 @@
+SteelIQ v42 — Universal SketchUp-Style Snapping
+Source baseline: user-approved SteelIQ v41 full application ZIP.
+Build folder: versions/GPT/steeliq-v42-universal-sketchup-snapping/
+Previous versions are retained unchanged.
+
+Primary changes:
+- Shared physical-geometry snap candidates for 3D Create & Edit, Place Guide, and 2D Plan.
+- Element footprint corners, edges, midpoints, faces, intersections and multi-element joints.
+- Unified screen-space snapping tolerance and configurable snap-mode settings.
+- Guides command moved into the Create & Edit COMMAND tool group immediately after Footing, with a subtle bronze distinction.

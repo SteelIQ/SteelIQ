@@ -1,0 +1,28 @@
+SteelIQ v46 — Contextual Command Properties & 2D Display Inspector
+Source baseline: SteelIQ v45 — Selected Element Move Scope Fix.
+Build folder: versions/GPT/steeliq-v46-command-properties-inspector/
+Previous versions are retained unchanged.
+
+Primary changes:
+- Active Create & Edit commands expose their relevant settings in a dedicated right-side Properties inspector.
+- Construction Guide placement, guide editing, guide count and instructions are shown in the right Properties panel while the Guides command is active or a guide is selected.
+- Move connected structure remains unchecked by default and appears in the right panel only while Move is active.
+- Structural profile, active level and universal snap/inference settings are mounted in the right panel without cloning controls or losing their event handlers.
+- View & Display moves the Construction grid & ground plane switch into a consistently aligned right-side display setting row.
+- 2D CAD grid, structural-grid visibility, independent X/Y structural axes, grid labels, element labels, slab visibility, footings/piles visibility, grid snap and object snap are grouped in the right-side 2D Display Properties section.
+- The 2D structural-grid master control disables the individual X/Y axis controls while off; each axis retains its own checked state.
+- SVG and DXF output respect the independently enabled X/Y structural grid axes.
+- 2D display labels and checkboxes use aligned columns, consistent control heights, sharp 2px corners, spacing and panel margins.
+- Selecting a physical element in 2D Draw with the Select tool restores that element's Properties inspector.
+- Existing v45 Move scope remains selected-element-only by default.
+
+Verification:
+- Automated regression: 39/39 suites passed.
+- Focused v46 command-properties and 2D display checks: 25 passed.
+- JavaScript syntax: 153 files parsed, 0 syntax errors.
+- Static HTML IDs: 422 unique IDs, no duplicates.
+- ZIP integrity verified after packaging.
+
+Limitations:
+- Live browser interaction and WebGL rendering were not performed in this package run.
+- GitHub commit/push and hosted deployment were not performed.

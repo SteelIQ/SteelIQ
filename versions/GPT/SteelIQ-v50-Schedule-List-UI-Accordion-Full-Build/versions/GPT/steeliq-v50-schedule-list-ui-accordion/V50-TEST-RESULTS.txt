@@ -1,0 +1,13 @@
+SteelIQ v50 — Schedule List UI & Staircase Accordion
+=====================================================
+
+Full regression: 42/42 suites passed.
+Focused schedule list UI checks: 29 passed, 0 failed.
+Command Properties Inspector checks: 28 passed, 0 failed.
+
+JavaScript syntax: 156 files checked, 0 failures.
+HTML IDs: 425 scanned, 0 duplicates.
+Local script references: 117 checked, 0 missing.
+Local stylesheet references: 11 checked, 0 missing.
+
+Browser note: a headless Chromium startup attempt did not complete within the allotted run window. No live visual browser/WebGL pass is claimed.

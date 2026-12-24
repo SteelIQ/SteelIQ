@@ -1,0 +1,15 @@
+SteelIQ v43 — Advanced Construction Guide Editing
+Source baseline: user-approved SteelIQ v42 full application ZIP.
+Build folder: versions/GPT/steeliq-v43-advanced-construction-guide-editing/
+Previous versions are retained unchanged.
+
+Primary changes:
+- Click a placed guide in the 3D viewport to select it; selected guides receive a distinct cyan-blue highlight.
+- Set exact signed guide offsets in millimetres, including decimal precision.
+- Lock/unlock a guide to prevent accidental offset changes.
+- Switch between Free / fixed and Follow source element reference modes.
+- Follow source element mode re-anchors a guide to the same fractional point on its original physical edge when the source element geometry changes.
+- Create 1–20 parallel copies with user-defined spacing in millimetres; copies are unlocked and individually editable.
+- Delete the selected guide with the editor or Delete/Backspace while in Select mode; Clear guides remains available for all guides.
+- Guide metadata changes remain metadata-only and do not invalidate the analytical model.
+- Existing Guides command placement in Create & Edit and its bronze styling are preserved.
