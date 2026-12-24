@@ -1,0 +1,132 @@
+.interaction-diagram-svg {
+    display: block;
+    width: 100%;
+    min-height: 390px;
+    overflow: visible;
+}
+
+.interaction-grid {
+    stroke: var(--border);
+    stroke-width: 1;
+    opacity: 0.45;
+}
+
+.interaction-axis {
+    stroke: var(--text-muted);
+    stroke-width: 1.2;
+}
+
+.interaction-axis-label {
+    fill: var(--text-secondary);
+    font-size: 11px;
+    font-family: var(--font-mono);
+}
+
+.interaction-capacity {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2.2;
+}
+
+.interaction-capacity-negative {
+    stroke-dasharray: 5 3;
+}
+
+.interaction-load {
+    fill: var(--text-primary);
+    stroke: var(--bg-panel);
+    stroke-width: 1.5;
+    cursor: pointer;
+}
+
+.interaction-load.governing {
+    stroke: var(--danger);
+    stroke-width: 2;
+}
+
+.interaction-governing-label {
+    fill: var(--text-primary);
+    font-size: 10px;
+    font-family: var(--font-mono);
+}
+
+.interaction-legend-text {
+    fill: var(--text-secondary);
+    font-size: 10px;
+    font-family: var(--font-mono);
+}
+
+/* ==========================================================================
+   Staircase module
+   ========================================================================== */
+
+/* Module visibility: column chrome hides in stair mode and vice-versa */
+body.mode-stair .col-only { display: none !important; }
+body:not(.mode-stair) .stair-only { display: none !important; }
+
+.stair-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  flex-shrink: 0;
+}
+
+#stair-draw-stage, #stair-3d-stage {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+#stair-calc-stage, #stair-design-stage, #stair-bbs-stage, #stair-report-stage {
+  flex: 1;
+  overflow-y: auto;
+  background: var(--bg-app);
+  padding: 20px 24px 40px;
+}
+#stair-grid {
+  position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+#stair-viewport {
+  position: absolute; z-index: 1; transform-origin: 0 0; cursor: grab;
+}
+#stair-viewport.panning { cursor: grabbing; }
+#stair-viewport svg { display: block; }
+#stair-3d-host { position: absolute; inset: 0; }
+#stair-3d-host canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+#stair-3d-host canvas:active { cursor: grabbing; }
+#stair-3d-dock input[type="range"], #stair-view-dock select { width: 100%; }
+
+.stair-legend-table { border-collapse: collapse; width: 100%; font-size: 10.5px; }
+.stair-legend-table th { text-align: left; padding: 4px 6px; color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border); background: var(--bg-panel-alt); }
+.stair-legend-table td { padding: 3px 6px; color: var(--text-secondary); border-bottom: 1px solid var(--border); font-family: var(--font-mono); }
+.stair-legend-table tr:last-child td { border-bottom: none; }
+.stair-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+
+.stair-diagram { background: var(--bg-panel-alt); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px; margin-bottom: 10px; overflow-x: auto; }
+.stair-diagram svg { display: block; width: 100%; height: auto; min-width: 520px; }
+.stair-diagram-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); margin-bottom: 4px; }
+.stair-tabbar { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+.stair-tabbar button { padding: 4px 12px; font-size: 11px; border: 1px solid var(--border); background: var(--bg-panel); color: var(--text-secondary); border-radius: var(--radius-sm); cursor: pointer; }
+.stair-tabbar button.active { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+.stair-readout { background: var(--bg-panel-alt); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; margin-top: 4px; font-size: 11px; color: var(--text-secondary); line-height: 1.55; }
+.stair-readout strong { color: var(--text-primary); font-family: var(--font-mono); font-weight: 600; }
+.stair-readout table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+.stair-readout th { text-align: left; font-weight: 600; color: var(--text-muted); padding: 2px 4px; border-bottom: 1px solid var(--border); }
+.stair-readout td { padding: 2px 4px; font-family: var(--font-mono); border-bottom: 1px solid var(--border); }
+.stair-readout tr:last-child td { border-bottom: none; }
+.stair-readout .ok { color: var(--success); } .stair-readout .bad { color: var(--danger); }
+.stair-status-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 4px; flex-shrink: 0; }
+.stair-status-dot.ok { background: var(--success); } .stair-status-dot.warning { background: var(--warning); } .stair-status-dot.danger { background: var(--danger); }
+.stair-seg-list { font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); margin: 4px 0 2px 12px; line-height: 1.5; }
+details.stair-details > summary { cursor: pointer; color: var(--text-secondary); font-size: 11px; }
+
+/* v50: staircase left pane, Design / Drawing */
+.stair-pane-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 10px; }
+body.mode-stair [data-stair-pane][hidden] { display: none !important; }
+#stair-view-dock .pt-row { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 8px; }
+#stair-view-dock .pt-check { display: flex; align-items: center; gap: 7px; min-height: 26px; }
+#stair-view-dock .pt-hint { margin-top: 10px; }

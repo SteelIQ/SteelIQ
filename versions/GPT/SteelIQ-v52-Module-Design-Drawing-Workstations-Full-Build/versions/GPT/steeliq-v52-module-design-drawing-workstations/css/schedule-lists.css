@@ -1,0 +1,95 @@
+/* v50 — shared, collision-proof schedule rows across all structural modules. */
+.schedule-type-row {
+  display: grid !important;
+  grid-template-columns: 18px 8px minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px 8px !important;
+}
+.schedule-type-row > .schedule-expand {
+  grid-column: 1;
+  width: 18px; height: 22px; min-width: 18px;
+  display: grid; place-items: center;
+  flex: none;
+}
+.schedule-type-row > .schedule-swatch {
+  grid-column: 2;
+  display: inline-block;
+  width: 8px !important; height: 8px !important;
+  min-width: 8px; border-radius: 2px !important;
+  margin: 0; flex: none;
+}
+.schedule-type-row > .schedule-main {
+  grid-column: 3; min-width: 0; width: 100%;
+  overflow: hidden;
+}
+.schedule-type-row > .schedule-main strong,
+.schedule-type-row > .schedule-main .ci-name {
+  display: block; width: 100%; max-width: 100%; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.schedule-type-row > .schedule-main small,
+.schedule-type-row > .schedule-main .ci-meta {
+  display: block; max-width: 100%; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.schedule-type-row > .schedule-qty {
+  grid-column: 4; justify-self: end;
+  min-width: 30px; max-width: 58px; box-sizing: border-box;
+  padding: 2px 5px; border: 1px solid var(--border);
+  border-radius: 3px; background: var(--bg-panel);
+  color: var(--text-secondary); font: 10px var(--font-mono);
+  text-align: center; white-space: nowrap;
+}
+.schedule-type-row > .ci-link-type,
+.schedule-type-row .schedule-actions .ci-link-type {
+  width: 23px; height: 23px; min-width: 23px;
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; border: 1px solid var(--border); border-radius: 3px;
+  background: transparent;
+}
+.schedule-type-row .schedule-actions .ci-link-type span { display: none; }
+.schedule-type-row > .schedule-actions {
+  grid-column: 6; justify-self: end;
+  display: flex; align-items: center; justify-content: flex-end;
+  gap: 2px; min-width: max-content; flex: none;
+  opacity: 1 !important;
+}
+.schedule-type-row > .schedule-actions button {
+  width: 23px; height: 23px; min-width: 23px;
+  display: grid; place-items: center; flex: none;
+  padding: 0; border: 1px solid transparent; border-radius: 3px;
+}
+.schedule-type-row > .schedule-actions button:hover {
+  border-color: var(--border-strong); background: var(--bg-panel-alt);
+}
+.schedule-type-row > .schedule-actions svg { width: 12px; height: 12px; }
+/* Selection is intentionally a slim left marker, not a filled card. */
+#column-list .column-item.selected,
+#stair-list .stair-schedule-item.selected,
+.beam-list-item.selected {
+  background: transparent !important;
+  border-color: transparent !important;
+  border-left: 2px solid var(--accent) !important;
+  border-radius: 0;
+}
+#column-list .column-item.selected > .ci-type-row,
+#stair-list .stair-schedule-item.selected > .stair-schedule-head,
+.beam-list-item.selected > .beam-list-row {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+#stair-list .stair-instance-panel[hidden],
+#column-list .ci-instance-panel[hidden] { display: none !important; }
+#stair-list .stair-schedule-head { cursor: default; }
+#stair-list .stair-schedule-head .ci-actions { opacity: 1; }
+@media (max-width: 390px) {
+  .schedule-type-row { grid-template-columns: 16px 8px minmax(0,1fr) auto auto auto; gap: 4px; padding-inline: 5px !important; }
+  .schedule-type-row > .schedule-expand { width: 16px; min-width: 16px; }
+  .schedule-type-row > .schedule-actions button,
+  .schedule-type-row > .ci-link-type { width: 21px; min-width: 21px; height: 21px; }
+  .schedule-type-row > .schedule-qty { min-width: 26px; padding-inline: 3px; font-size: 9px; }
+}

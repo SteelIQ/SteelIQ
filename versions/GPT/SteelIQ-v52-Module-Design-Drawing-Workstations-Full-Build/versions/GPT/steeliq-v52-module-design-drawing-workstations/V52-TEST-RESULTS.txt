@@ -1,0 +1,23 @@
+SteelIQ v52 — Module Design / Drawing Workstations
+==================================================
+
+Automated regression suites: 44/44 passed.
+Focused v52 workstation checks: 24 passed, 0 failed.
+Existing Building Modeler command-properties inspector checks: 28 passed, 0 failed.
+
+JavaScript syntax: 159 files checked, 0 failures.
+HTML IDs: 425 scanned, 0 duplicates.
+Local script / stylesheet references: 126 checked, 0 missing.
+
+Coverage added:
+- Design / Drawing switch for Column, Staircase, Beam, Footing, Slab and RCC Wall.
+- Existing schedule lists/search/add controls remain in Design.
+- Existing drawing and placement controls are moved as single DOM nodes into Drawing.
+- Column placement controls and Staircase drawing view controls remain wired.
+- Beam / Footing / Slab / RCC Wall drawing views, CAD controls and exports remain wired.
+- Per-module left-panel view selection persistence.
+- Left-panel switches do not manipulate the right Properties inspector.
+- Building Modeler command Properties remain exclusive to Building mode.
+
+Browser note: Chromium headless startup timed out in this environment. No live visual,
+interactive browser or WebGL pass is claimed.

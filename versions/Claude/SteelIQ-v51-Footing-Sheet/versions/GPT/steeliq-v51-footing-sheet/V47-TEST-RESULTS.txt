@@ -1,0 +1,22 @@
+SteelIQ v47 — Verification results
+
+Base: SteelIQ v46 Command Properties Inspector full build
+Version folder: versions/GPT/steeliq-v47-left-snap-active-level-workstations/
+
+Automated regression:
+  node tests/all.js
+  39/39 suites passed
+
+Relevant UI and 2D suites:
+  command-properties-inspector-tests.js  28 checks passed
+  building-workspace-ui-tests.js         79 checks passed
+  building-plan2d-tests.js               30 checks passed
+  building-snap-tests.js                 34 checks passed
+
+Static validation:
+  JavaScript syntax: 153 files passed node --check
+  HTML IDs: 422 total, no duplicates
+
+Not performed:
+  Live browser/WebGL visual and pointer-interaction test.
+  GitHub push/deployment.

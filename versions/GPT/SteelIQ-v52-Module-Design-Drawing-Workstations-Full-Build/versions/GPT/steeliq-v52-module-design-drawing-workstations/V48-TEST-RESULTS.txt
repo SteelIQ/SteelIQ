@@ -1,0 +1,31 @@
+SteelIQ v48 — Verification results
+
+Base: SteelIQ v47 Left Snap & Active-Level Workstations full build
+Version folder: versions/GPT/steeliq-v48-level-aware-structural-modelling/
+
+Automated regression:
+  node tests/all.js
+  40/40 suites passed
+
+Focused level and snap checks:
+  level-aware-model-tests.js   22 checks passed
+  building-snap-tests.js       36 checks passed
+  building-workspace-ui-tests.js 79 checks passed
+  building-plan2d-tests.js     30 checks passed
+
+Static validation:
+  JavaScript syntax: 154 files passed node --check
+  index.html IDs: 426 total, no duplicates
+  Required level/snap/guide controls: present
+  Redundant inference explanatory copy: absent from index.html
+  Snap panel sticky positioning: absent; static scroll-flow layout
+
+Additional quantity validation:
+  Multi-storey column and wall volume is split by floor segment.
+  Summed floor-segment volume matches unique element volume.
+  Staircase quantity is assigned once at its base level.
+  Active-level object snapping excludes horizontal beams on other levels.
+
+Not performed:
+  Interactive browser/WebGL validation. A headless Chromium startup attempt did not return a DOM snapshot in this environment.
+  GitHub push/deployment.
