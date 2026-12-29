@@ -4,12 +4,14 @@ SteelIQ Desktop is a small Windows bootstrapper plus a local Qt WebEngine (Chrom
 
 ## Installation model
 
-- The offline `SteelIQ-Setup.exe` contains only `launcher.py`, `repo.txt`, `channel.txt`, and the pinned `uv` Windows runtime.
-- On first launch, the bootstrapper reads the public repository and update channel, downloads the matching GitHub source ZIP, validates the ZIP, and installs the application under `%LOCALAPPDATA%/SteelIQData/app`.
-- `uv` obtains the managed Python runtime and the `PySide6`/Qt WebEngine dependency on first launch. These runtime packages are downloaded from the Python package index, not embedded in the setup file.
+- The offline `SteelIQ-Setup.exe` contains the small launcher, the Chromium host script, its requirements, the pinned `uv` Windows runtime, and repository/channel settings.
+- On first launch, the bootstrapper downloads the current public `SteelIQ/SteelIQ` **main** branch ZIP, validates it, and installs the web application under `%LOCALAPPDATA%/SteelIQData/app`.
+- The launcher keeps tracking `main`, so website commits pushed to the normal SteelIQ branch are picked up by the desktop updater without rebuilding the setup.
+- `uv` obtains the managed Python runtime and the `PySide6`/Qt WebEngine dependency on first launch. Those runtime packages are downloaded from the Python package index, not embedded in the setup file.
 - The desktop host opens the downloaded local `index.html` in Chromium. It does not merely navigate to the hosted GitHub Pages URL.
-- On later launches, the bootstrapper checks the configured public GitHub branch. Updates are downloaded and staged, then swapped into place with rollback if validation fails.
-- A manual **Check for updates** action is available in the desktop title bar. Project/browser storage is outside the replaceable app directory and survives updates.
+- Updates are staged and validated before replacing the local web app. If a replacement fails, the previous app folder is restored.
+- Project/browser storage is outside the replaceable app directory and survives application updates.
+- A manual **Check for updates** action is available in the desktop title bar.
 
 ## Run from source
 
@@ -24,4 +26,4 @@ python desktop/steeliq.py
 
 The GitHub Actions workflow `.github/workflows/build-windows-installer.yml` compiles `packaging/windows/SteelIQ.nsi` with NSIS and publishes a `SteelIQ-Setup` artifact.
 
-The installer itself can be launched without network access. An internet connection is required on first launch to fetch the public repository, Python, and Qt WebEngine runtime.
+The installer itself can be installed without network access. An internet connection is required on first launch to fetch the public GitHub app, Python, and Qt WebEngine runtime.
