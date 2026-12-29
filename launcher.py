@@ -3,7 +3,8 @@
 The Windows setup ships only this launcher and the uv runtime. On first run,
 it downloads the complete public SteelIQ repository archive, validates it,
 and installs it with rollback protection. uv provisions Python and the
-Chromium/Qt WebEngine dependencies in the user's local cache. Later launches
+Playwright Python package in the user's local cache. Playwright downloads the real
+Chromium browser separately on first launch. Later launches
 check GitHub for updates before starting the app.
 """
 
@@ -366,7 +367,7 @@ def run_app() -> None:
     env["STEELIQ_DATA_DIR"] = str(ROOT)
     env["STEELIQ_CHANNEL"] = configuration()[1]
     env["STEELIQ_APP_DIR"] = str(APP)
-    # uv keeps Python and Qt WebEngine outside the replaceable app directory.
+    # uv keeps Python and Playwright outside the replaceable app directory.
     env["UV_CACHE_DIR"] = str(ROOT / "uv-cache")
 
     command = [
