@@ -1,23 +1,43 @@
 # SteelIQ Desktop
 
-SteelIQ Desktop is a local Windows application. Its Qt WebEngine host runs the complete SteelIQ repository snapshot from disk; it does not require GitHub Pages or a first-launch application download.
+SteelIQ Desktop runs the application in the **real Chromium browser executable**
+using Chromium app mode. It does not embed Qt WebEngine.
 
-## Offline installation
+## Small installer
 
-The Windows setup is built with three bundled components:
+The Windows setup EXE contains only the small bootstrap components:
+- SteelIQ launcher and repository/channel configuration.
+- The pinned `uv` bootstrap executables.
+- The small Chromium host script and its Python dependency declaration.
 
-- A complete ZIP snapshot of the public `SteelIQ/SteelIQ` repository's `main` branch, including root-level files and nested folders such as `versions/`.
-- A portable Python 3.12 runtime with PySide6 and Qt WebEngine (Chromium), installed into the setup so first launch does not need Python or PyPI downloads.
-- The launcher and desktop host, kept outside the replaceable application directory.
+It does not contain the full SteelIQ repository or the Chromium browser.
 
-The installer extracts the repository snapshot into `%LOCALAPPDATA%/SteelIQData/app`. User data and the Chromium profile are stored separately under `%LOCALAPPDATA%/SteelIQData`, so updating the application does not replace user data.
+## First launch
 
-## Updates
+1. The launcher checks the configured public GitHub branch (`main`).
+2. It downloads the full repository source archive and validates it before
+   extracting it to `%LOCALAPPDATA%/SteelIQData/app`.
+3. `uv` provisions Python and Playwright in the user's local cache.
+4. Playwright downloads the actual Chromium browser to
+   `%LOCALAPPDATA%/SteelIQData/chromium`.
+5. SteelIQ opens as a dedicated Chromium app window, using a persistent
+   profile at `%LOCALAPPDATA%/SteelIQData/chromium-profile`.
 
-At startup, the launcher checks the configured public GitHub branch (`main`). If a newer commit is available and the network is reachable, it downloads the repository archive, validates it, and stages the update before replacing the local app. If GitHub is unavailable, the last installed copy remains usable offline. The desktop toolbar also provides a **Check for updates** action.
+An internet connection is required on first launch to fetch the source and
+Chromium browser. Later launches reuse the local copies.
 
-The initial install and normal application launch are offline-capable. Only update checks and downloading newer revisions require an internet connection.
+## Updates and user data
+
+At each launch, the bootstrapper checks the configured GitHub branch. When a
+new commit is available, it downloads and validates the new source archive
+before replacing the installed app. The updater keeps the previous copy if
+replacement fails.
+
+The Chromium profile, browser cache, and exported files are stored separately
+from the source directory, so updating SteelIQ does not remove them.
 
 ## Build
 
-The GitHub Actions workflow `.github/workflows/build-windows-installer.yml` creates the portable runtime, archives the complete `main` repository snapshot, compiles the NSIS installer, and publishes a `SteelIQ-Setup` artifact.
+GitHub Actions builds the small setup from
+`.github/workflows/build-windows-installer.yml`. The workflow packages only
+the bootstrap components and enforces a 30 MB maximum installer size.
