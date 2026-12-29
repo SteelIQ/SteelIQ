@@ -29,9 +29,7 @@ VIAddVersionKey "CompanyName" "SteelIQ"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TEXT "SteelIQ Setup installs a small launcher. On first launch, SteelIQ downloads the complete application from the public SteelIQ GitHub repository and installs the Chromium desktop runtime. An internet connection is required for first setup and future updates."
-!define MUI_FINISHPAGE_RUN "$INSTDIR\\uvw.exe"
-!define MUI_FINISHPAGE_RUN_PARAMETERS 'run --no-project --python 3.12 "$INSTDIR\launcher.py"'
-!define MUI_FINISHPAGE_RUN_TEXT "Launch SteelIQ"
+!define MUI_FINISHPAGE_TEXT "Installation is complete. Launch SteelIQ from the new Desktop or Start Menu shortcut."
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
