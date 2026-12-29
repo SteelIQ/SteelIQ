@@ -133,22 +133,77 @@ def latest_commit(repo: str, branch: str) -> tuple[str, str]:
     return sha, (message_text.splitlines()[0] if message_text else "SteelIQ update")
 
 
-def safe_extract(archive: zipfile.ZipFile, destination: Path) -> None:
-    """Extract only members that remain inside the staging directory."""
-    root = destination.resolve()
-    for member in archive.infolist():
-        target = (root / member.filename).resolve()
-        try:
-            target.relative_to(root)
-        except ValueError as error:
-            raise RuntimeError("The GitHub archive contains an unsafe file path.") from error
+def _filesystem_path(path: Path) -> str:
+    """Return an extended-length path on Windows when needed."""
+    value = os.path.abspath(os.fspath(path))
+    if os.name == "nt" and not value.startswith("\\\\?\\"):
+        if value.startswith("\\\\"):
+            return "\\\\?\\UNC\\" + value.lstrip("\\")
+        return "\\\\?\\" + value
+    return value
 
-        # Do not create symbolic links from repository archive entries.
+
+def safe_extract(archive: zipfile.ZipFile, destination: Path) -> None:
+    """Extract the complete repository while dropping GitHub's ZIP wrapper.
+
+    GitHub source archives add a top-level repo-SHA directory. Removing that
+    one synthetic component preserves every repository file but avoids
+    needlessly long Windows paths, especially under the historical versions
+    tree. Files are streamed manually so extended-length paths work on Windows.
+    """
+    root = Path(destination).absolute()
+    root.mkdir(parents=True, exist_ok=True)
+    root_text = os.path.normcase(os.path.abspath(os.fspath(root)))
+
+    members: list[tuple[zipfile.ZipInfo, tuple[str, ...]]] = []
+    top_levels: set[str] = set()
+
+    for member in archive.infolist():
+        raw_name = member.filename.replace("\\", "/")
+        if raw_name.startswith("/") or re.match(r"^[A-Za-z]:", raw_name):
+            raise RuntimeError("The GitHub archive contains an absolute file path.")
+
+        parts = tuple(part for part in raw_name.split("/") if part not in ("", "."))
+        if not parts or any(part == ".." for part in parts):
+            raise RuntimeError("The GitHub archive contains an unsafe file path.")
+
+        # Refuse Windows-invalid path segments rather than silently rewriting
+        # names from the public repository.
+        if any(any(char in part for char in '<>:"|?*') for part in parts):
+            raise RuntimeError("The GitHub archive contains a Windows-invalid file name.")
+
         unix_mode = (member.external_attr >> 16) & 0xFFFF
         if (unix_mode & 0o170000) == 0o120000:
             raise RuntimeError("The GitHub archive contains an unexpected symbolic link.")
 
-        archive.extract(member, root)
+        members.append((member, parts))
+        top_levels.add(parts[0])
+
+    # Official GitHub ZIPs have exactly one synthetic top-level folder.
+    # Strip it to keep the full checkout comfortably inside MAX_PATH.
+    wrapper = next(iter(top_levels)) if len(top_levels) == 1 else None
+
+    for member, parts in members:
+        relative_parts = parts[1:] if wrapper is not None else parts
+        if not relative_parts:
+            continue
+
+        target = root.joinpath(*relative_parts)
+        target_text = os.path.normcase(os.path.abspath(os.fspath(target)))
+        try:
+            if os.path.commonpath((root_text, target_text)) != root_text:
+                raise RuntimeError("The GitHub archive contains an unsafe file path.")
+        except ValueError as error:
+            raise RuntimeError("The GitHub archive contains an unsafe file path.") from error
+
+        target_fs = _filesystem_path(target)
+        if member.is_dir():
+            os.makedirs(target_fs, exist_ok=True)
+            continue
+
+        os.makedirs(_filesystem_path(target.parent), exist_ok=True)
+        with archive.open(member, "r") as source, open(target_fs, "wb") as output:
+            shutil.copyfileobj(source, output, length=1024 * 1024)
 
 
 def find_app_root(extraction_root: Path) -> Path:
