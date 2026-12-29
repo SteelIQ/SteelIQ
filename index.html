@@ -303,15 +303,15 @@
 <!-- Export libraries (Phase 8) — loaded from CDN per the brief's own
      allowance; this is the one feature in the app that needs a network
      connection (once, to load these) — everything else works offline. -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="vendor/jspdf.umd.min.js"></script>
+<script src="vendor/jspdf.plugin.autotable.min.js"></script>
+<script src="vendor/xlsx.full.min.js"></script>
 
 <!-- 3D View workspace — same CDN-on-demand pattern as the export libs
      above; render() degrades to a plain "unavailable" message if these
      fail to load (see workspaces/three-d/threeDView.js). -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="vendor/three.min.js"></script>
+<script src="vendor/OrbitControls.js"></script>
 
 <!-- Core -->
 <script src="core/eventbus.js"></script>
