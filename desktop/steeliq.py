@@ -34,7 +34,7 @@ from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngin
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 
-APP_ROOT = Path(__file__).resolve().parents[1]
+APP_ROOT = Path(os.environ.get("STEELIQ_APP_DIR") or Path(__file__).resolve().parents[1]).resolve()
 INDEX_FILE = APP_ROOT / "index.html"
 REPOSITORY = "SteelIQ/SteelIQ"
 CHANNEL = os.environ.get("STEELIQ_CHANNEL", "feature/desktop-webview")
