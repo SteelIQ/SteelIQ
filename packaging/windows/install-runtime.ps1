@@ -16,8 +16,8 @@ try {
     New-Item -ItemType Directory -Force -Path $Destination | Out-Null
     Expand-Archive -LiteralPath $Archive -DestinationPath $Destination -Force
 
-    $python = Join-Path $Destination "venv\\Scripts\\python.exe"
-    $pythonHome = Join-Path $Destination "python\\python.exe"
+    $python = Join-Path $Destination "venv\Scripts\python.exe"
+    $pythonHome = Join-Path $Destination "python\python.exe"
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
         throw "The portable virtual environment is incomplete: $python"
     }
