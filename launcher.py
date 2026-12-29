@@ -296,7 +296,7 @@ def log_update_error(error: Exception) -> None:
         pass
 
 
-def update(approved: bool = False) -> bool:
+def update(approved: bool = False, notify: bool = False) -> bool:
     """Install first copy or offer an update; keep the current app on failures."""
     state = load_state()
     try:
@@ -311,6 +311,8 @@ def update(approved: bool = False) -> bool:
             and state.get("sha") == latest_sha
         )
         if same_install:
+            if notify:
+                message("SteelIQ is already up to date.")
             return True
 
         if not app_valid:
@@ -340,6 +342,8 @@ def update(approved: bool = False) -> bool:
         install(repo, branch, latest_sha)
         if not is_valid_app(APP):
             raise RuntimeError("SteelIQ still appears incomplete after installation.")
+        if notify:
+            message("SteelIQ has been updated successfully.")
         return True
 
     except Exception as error:
@@ -412,10 +416,12 @@ def main() -> int:
     # First launch downloads the full repository from GitHub. Later launches
     # compare the installed revision with the configured branch and update it.
     while True:
+        requested_update = FLAG.exists()
         FLAG.unlink(missing_ok=True)
 
         # Automatic update check. Offline or failed checks never block startup.
-        if not update(approved=True):
+        # A manual request from the desktop strip also reports the result.
+        if not update(approved=True, notify=requested_update):
             return 1
 
         if not is_valid_app(APP):
