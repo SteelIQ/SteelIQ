@@ -27,9 +27,9 @@ try {
 
     # Rebase the virtual environment from the GitHub runner's build path to
     # the final installation folder so the bundled interpreter is relocatable.
-    $config = Join-Path $Destination "venv\\pyvenv.cfg"
+    $config = Join-Path $Destination "venv\pyvenv.cfg"
     @(
-        "home = $Destination\\python",
+        "home = $Destination\python",
         "include-system-site-packages = false"
     ) | Set-Content -LiteralPath $config -Encoding ascii
 
