@@ -40,6 +40,8 @@ REQUIRED_APP_FILES = (
     "css/variables.css",
 )
 UV = HERE / "uv.exe"
+BUNDLED_ARCHIVE = HERE / "payload.zip"
+BUNDLED_REVISION_FILE = HERE / "bundled_revision.txt"
 
 
 def message(text: str, ask: bool = False) -> bool:
@@ -280,6 +282,74 @@ def install(repo: str, branch: str, sha: str) -> None:
         shutil.rmtree(NEW, ignore_errors=True)
 
 
+def seed_bundled_app() -> bool:
+    """Install the full app checkout embedded in the offline setup."""
+    if is_valid_app(APP):
+        return True
+    if not BUNDLED_ARCHIVE.is_file():
+        return False
+
+    repo, branch = configuration()
+    try:
+        sha = BUNDLED_REVISION_FILE.read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        sha = ""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise RuntimeError("The offline setup is missing a valid bundled revision.")
+
+    shutil.rmtree(NEW, ignore_errors=True)
+    NEW.mkdir(parents=True, exist_ok=True)
+    moved_old = False
+    try:
+        with zipfile.ZipFile(BUNDLED_ARCHIVE, "r") as zipped:
+            damaged_member = zipped.testzip()
+            if damaged_member:
+                raise RuntimeError(
+                    f"The bundled SteelIQ files are damaged at {damaged_member}."
+                )
+            safe_extract(zipped, NEW)
+
+        project_root = find_app_root(NEW)
+        if OLD.exists():
+            shutil.rmtree(OLD)
+        if APP.exists():
+            APP.rename(OLD)
+            moved_old = True
+
+        try:
+            project_root.rename(APP)
+            missing = missing_app_files(APP)
+            if missing:
+                raise RuntimeError(
+                    "The offline SteelIQ bundle is incomplete. Missing: "
+                    + ", ".join(missing)
+                )
+        except Exception:
+            if APP.exists():
+                shutil.rmtree(APP, ignore_errors=True)
+            if moved_old and OLD.exists():
+                OLD.rename(APP)
+                moved_old = False
+            raise
+
+        if OLD.exists():
+            shutil.rmtree(OLD, ignore_errors=True)
+        save_state(repo, branch, sha)
+        return True
+    finally:
+        shutil.rmtree(NEW, ignore_errors=True)
+
+
+def log_update_error(error: Exception) -> None:
+    """Record update failures without preventing the locally installed app from opening."""
+    ROOT.mkdir(parents=True, exist_ok=True)
+    try:
+        with (ROOT / "update.log").open("a", encoding="utf-8") as log:
+            log.write(f"{__import__('datetime').datetime.now().isoformat()}  {error}\n")
+    except OSError:
+        pass
+
+
 def update(approved: bool = False) -> bool:
     """Install first copy or offer an update; keep the current app on failures."""
     state = load_state()
@@ -328,11 +398,7 @@ def update(approved: bool = False) -> bool:
 
     except Exception as error:
         if is_valid_app(APP):
-            message(
-                "SteelIQ could not complete the download or update.\n"
-                "The existing application files have been kept.\n\n"
-                f"{error}"
-            )
+            log_update_error(error)
             return True
         message(
             "SteelIQ could not download its application files.\n"
@@ -396,13 +462,20 @@ def run_app() -> None:
 def main() -> int:
     ROOT.mkdir(parents=True, exist_ok=True)
 
-    # Each normal launch checks the public branch. When the app asks to update,
-    # it exits after writing update.flag; this parent process installs and relaunches.
+    # The installer carries a full repository snapshot, so first launch does
+    # not need GitHub to obtain the application. After seeding, updates are
+    # attempted automatically; any network failure leaves the local app usable.
+    if not is_valid_app(APP):
+        try:
+            seed_bundled_app()
+        except Exception as error:
+            log_update_error(error)
+
     while True:
-        requested = FLAG.exists()
         FLAG.unlink(missing_ok=True)
 
-        if not update(approved=requested):
+        # Automatic update check. Offline or failed checks never block startup.
+        if not update(approved=True):
             return 1
 
         if not is_valid_app(APP):
@@ -418,9 +491,7 @@ def main() -> int:
             return 0
 
         FLAG.unlink(missing_ok=True)
-        # The app explicitly asked to install; do not show a second confirmation.
-        if not update(approved=True):
-            return 1
+        # The desktop host asked for an update; install it without another prompt.
 
 
 if __name__ == "__main__":
