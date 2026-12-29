@@ -436,8 +436,7 @@ def main() -> int:
         if not FLAG.exists():
             return 0
 
-        FLAG.unlink(missing_ok=True)
-        # The desktop host asked for an update; install it without another prompt.
+        # The next loop iteration consumes the flag and reports the check result.
 
 
 if __name__ == "__main__":
