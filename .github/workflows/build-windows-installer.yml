@@ -35,7 +35,7 @@ jobs:
         run: |
           python -m py_compile launcher.py desktop/steeliq.py
 
-      - name: Download pinned uv Windows runtime
+      - name: Download pinned uv build tool
         shell: pwsh
         run: |
           $version = "0.14.0"
@@ -47,13 +47,30 @@ jobs:
           Invoke-WebRequest -Uri $uri -OutFile $archive
           Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
           $uv = Get-ChildItem -Path $extract -Filter "uv.exe" -Recurse | Select-Object -First 1
-          $uvw = Get-ChildItem -Path $extract -Filter "uvw.exe" -Recurse | Select-Object -First 1
-          if (-not $uv -or -not $uvw) {
-            throw "The pinned uv archive did not contain both uv.exe and uvw.exe."
-          }
+          if (-not $uv) { throw "The pinned uv archive did not contain uv.exe." }
           Copy-Item $uv.FullName (Join-Path $vendor "uv.exe")
-          Copy-Item $uvw.FullName (Join-Path $vendor "uvw.exe")
           & (Join-Path $vendor "uv.exe") --version
+
+      - name: Build portable offline Python and Chromium runtime
+        shell: pwsh
+        run: |
+          $uv = Join-Path $env:GITHUB_WORKSPACE "vendor\uv.exe"
+          $pythonStore = Join-Path $env:GITHUB_WORKSPACE "vendor\python-store"
+          $runtime = Join-Path $env:GITHUB_WORKSPACE "vendor\python-runtime"
+          New-Item -ItemType Directory -Force -Path $pythonStore, $runtime | Out-Null
+          & $uv python install 3.12 --install-dir $pythonStore --managed-python
+          if ($LASTEXITCODE -ne 0) { throw "uv could not install the build Python runtime." }
+          $pythonDll = Get-ChildItem -Path $pythonStore -Filter "python312.dll" -Recurse | Select-Object -First 1
+          if (-not $pythonDll) { throw "The managed Python installation is missing python312.dll." }
+          $pythonHome = $pythonDll.Directory.FullName
+          $python = Join-Path $pythonHome "python.exe"
+          if (-not (Test-Path $python)) { throw "The managed Python executable was not found." }
+          & $uv pip install --python $python -r "desktop\requirements.txt"
+          if ($LASTEXITCODE -ne 0) { throw "Could not install PySide6 into the bundled Python runtime." }
+          Copy-Item -Path (Join-Path $pythonHome "*") -Destination $runtime -Recurse -Force
+          $bundledPython = Join-Path $runtime "python.exe"
+          & $bundledPython -c "import sys; from PySide6.QtWebEngineWidgets import QWebEngineView; from PySide6.QtWebEngineCore import QWebEngineProfile; print(sys.version); print('Qt WebEngine runtime OK')"
+          if ($LASTEXITCODE -ne 0) { throw "The bundled Qt WebEngine runtime failed its import test." }
 
       - name: Prepare full offline application bundle from main
         shell: pwsh
@@ -87,7 +104,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-          & $env:MAKENSIS /V3 "/DROOT_DIR=$env:GITHUB_WORKSPACE" "/DUV_DIR=$env:GITHUB_WORKSPACE\vendor" "/DPAYLOAD_DIR=$env:GITHUB_WORKSPACE\dist" "/DOUTPUT_FILE=$env:GITHUB_WORKSPACE\dist\SteelIQ-Setup.exe" "packaging\windows\SteelIQ.nsi"
+          & $env:MAKENSIS /V3 "/DROOT_DIR=$env:GITHUB_WORKSPACE" "/DRUNTIME_DIR=$env:GITHUB_WORKSPACE\vendor\python-runtime" "/DPAYLOAD_DIR=$env:GITHUB_WORKSPACE\dist" "/DOUTPUT_FILE=$env:GITHUB_WORKSPACE\dist\SteelIQ-Setup.exe" "packaging\windows\SteelIQ.nsi"
           if ($LASTEXITCODE -ne 0) {
             throw "makensis failed with exit code $LASTEXITCODE."
           }
