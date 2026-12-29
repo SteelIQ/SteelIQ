@@ -39,7 +39,7 @@ REQUIRED_APP_FILES = (
     "main.js",
     "css/variables.css",
 )
-PYTHON = HERE / "runtime" / "python.exe"
+PYTHON = HERE / "runtime" / "venv" / "Scripts" / "python.exe"
 BUNDLED_ARCHIVE = HERE / "payload.zip"
 BUNDLED_REVISION_FILE = HERE / "bundled_revision.txt"
 
