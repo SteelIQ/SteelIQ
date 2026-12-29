@@ -57,7 +57,9 @@ jobs:
           $uv = Join-Path $env:GITHUB_WORKSPACE "vendor\uv.exe"
           $pythonStore = Join-Path $env:GITHUB_WORKSPACE "vendor\python-store"
           $runtime = Join-Path $env:GITHUB_WORKSPACE "vendor\python-runtime"
-          New-Item -ItemType Directory -Force -Path $pythonStore, $runtime | Out-Null
+          $venv = Join-Path $runtime "venv"
+          $baseRuntime = Join-Path $runtime "python"
+          New-Item -ItemType Directory -Force -Path $pythonStore, $venv, $baseRuntime | Out-Null
           & $uv python install 3.12 --install-dir $pythonStore --managed-python
           if ($LASTEXITCODE -ne 0) { throw "uv could not install the build Python runtime." }
           $pythonDll = Get-ChildItem -Path $pythonStore -Filter "python312.dll" -Recurse | Select-Object -First 1
@@ -65,12 +67,15 @@ jobs:
           $pythonHome = $pythonDll.Directory.FullName
           $python = Join-Path $pythonHome "python.exe"
           if (-not (Test-Path $python)) { throw "The managed Python executable was not found." }
-          & $uv pip install --python $python -r "desktop\requirements.txt"
-          if ($LASTEXITCODE -ne 0) { throw "Could not install PySide6 into the bundled Python runtime." }
-          Copy-Item -Path (Join-Path $pythonHome "*") -Destination $runtime -Recurse -Force
-          $bundledPython = Join-Path $runtime "python.exe"
-          & $bundledPython -c "import sys; from PySide6.QtWebEngineWidgets import QWebEngineView; from PySide6.QtWebEngineCore import QWebEngineProfile; print(sys.version); print('Qt WebEngine runtime OK')"
-          if ($LASTEXITCODE -ne 0) { throw "The bundled Qt WebEngine runtime failed its import test." }
+          & $uv venv $venv --python $python
+          if ($LASTEXITCODE -ne 0) { throw "Could not create the portable Python environment." }
+          $venvPython = Join-Path $venv "Scripts\python.exe"
+          & $uv pip install --python $venvPython -r "desktop\requirements.txt"
+          if ($LASTEXITCODE -ne 0) { throw "Could not install PySide6 into the bundled environment." }
+          Copy-Item -Path (Join-Path $pythonHome "*") -Destination $baseRuntime -Recurse -Force
+          @("home = $baseRuntime", "include-system-site-packages = false") | Set-Content -Path (Join-Path $venv "pyvenv.cfg") -Encoding ascii
+          & $venvPython -c "import sys; from PySide6.QtWebEngineWidgets import QWebEngineView; from PySide6.QtWebEngineCore import QWebEngineProfile; print(sys.version); print('Portable Qt WebEngine runtime OK')"
+          if ($LASTEXITCODE -ne 0) { throw "The portable Qt WebEngine runtime failed its import test." }
 
       - name: Prepare full offline application bundle from main
         shell: pwsh
