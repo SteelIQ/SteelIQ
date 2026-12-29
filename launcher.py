@@ -1,0 +1,371 @@
+"""Small SteelIQ bootstrap launcher.
+
+The Windows setup ships only this launcher and the uv runtime. On first run,
+it downloads the public SteelIQ repository archive, verifies it, installs it
+with rollback protection, then resolves the Chromium/WebEngine runtime using
+uv. Subsequent launches check GitHub for updates before starting the app.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+LOCAL_APP_DATA = Path(
+    os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
+)
+ROOT = LOCAL_APP_DATA / "SteelIQData"
+APP = ROOT / "app"
+NEW = ROOT / "new"
+OLD = ROOT / "old"
+STATE = ROOT / "state.json"
+FLAG = ROOT / "update.flag"
+
+REPO_FILE = HERE / "repo.txt"
+CHANNEL_FILE = HERE / "channel.txt"
+REQUIRED_APP_FILES = (
+    "index.html",
+    "desktop/steeliq.py",
+    "desktop/requirements.txt",
+)
+UV = HERE / "uv.exe"
+
+
+def message(text: str, ask: bool = False) -> bool:
+    """Show a native Windows message without opening a console window."""
+    flags = (0x24 if ask else 0x30) | 0x40000
+    return ctypes.windll.user32.MessageBoxW(0, text, "SteelIQ", flags) == 6
+
+
+def get(url: str, timeout: int = 60) -> bytes:
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "SteelIQ-Desktop-Setup",
+            "Accept": "application/vnd.github+json, application/zip, application/atom+xml",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read()
+
+
+def clean_repo(value: str) -> str | None:
+    value = str(value or "").strip().rstrip("/").removesuffix(".git")
+    value = re.sub(r"^https?://github\.com/", "", value)
+    return value if re.fullmatch(r"[\w.-]+/[\w.-]+", value) else None
+
+
+def configuration() -> tuple[str, str]:
+    try:
+        repo = clean_repo(REPO_FILE.read_text(encoding="utf-8"))
+    except OSError:
+        repo = None
+    try:
+        branch = CHANNEL_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        branch = ""
+
+    if not repo:
+        raise RuntimeError("The installed setup is missing a valid repo.txt file.")
+    if not branch or not re.fullmatch(r"[\w./-]+", branch) or ".." in branch:
+        raise RuntimeError("The installed setup is missing a valid channel.txt file.")
+    return repo, branch
+
+
+def missing_app_files(folder: Path) -> list[str]:
+    folder = Path(folder)
+    if not folder.is_dir():
+        return list(REQUIRED_APP_FILES)
+    return [name for name in REQUIRED_APP_FILES if not (folder / name).is_file()]
+
+
+def is_valid_app(folder: Path) -> bool:
+    return not missing_app_files(folder)
+
+
+def load_state() -> dict:
+    try:
+        value = json.loads(STATE.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, json.JSONDecodeError, TypeError):
+        return {}
+
+
+def save_state(repo: str, branch: str, sha: str) -> None:
+    ROOT.mkdir(parents=True, exist_ok=True)
+    temporary = STATE.with_suffix(".tmp")
+    temporary.write_text(
+        json.dumps(
+            {"repo": repo, "branch": branch, "sha": sha},
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    temporary.replace(STATE)
+
+
+def latest_commit(repo: str, branch: str) -> tuple[str, str]:
+    branch_query = urllib.parse.quote(branch, safe="")
+    url = (
+        f"https://api.github.com/repos/{repo}/commits"
+        f"?sha={branch_query}&per_page=1"
+    )
+    payload = json.loads(get(url, timeout=25).decode("utf-8"))
+    if not isinstance(payload, list) or not payload:
+        raise RuntimeError("GitHub did not return a latest SteelIQ commit.")
+
+    commit = payload[0]
+    sha = str(commit.get("sha") or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise RuntimeError("GitHub returned an invalid SteelIQ commit identifier.")
+    message_text = str((commit.get("commit") or {}).get("message") or "")
+    return sha, (message_text.splitlines()[0] if message_text else "SteelIQ update")
+
+
+def safe_extract(archive: zipfile.ZipFile, destination: Path) -> None:
+    """Extract only members that remain inside the staging directory."""
+    root = destination.resolve()
+    for member in archive.infolist():
+        target = (root / member.filename).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError as error:
+            raise RuntimeError("The GitHub archive contains an unsafe file path.") from error
+
+        # Do not create symbolic links from repository archive entries.
+        unix_mode = (member.external_attr >> 16) & 0xFFFF
+        if (unix_mode & 0o170000) == 0o120000:
+            raise RuntimeError("The GitHub archive contains an unexpected symbolic link.")
+
+        archive.extract(member, root)
+
+
+def find_app_root(extraction_root: Path) -> Path:
+    extraction_root = Path(extraction_root).resolve()
+    candidates = {
+        index_file.parent.resolve()
+        for index_file in extraction_root.rglob("index.html")
+        if all((index_file.parent / required).is_file() for required in REQUIRED_APP_FILES[1:])
+    }
+    if not candidates:
+        raise RuntimeError(
+            "The downloaded GitHub ZIP does not contain index.html, "
+            "desktop/steeliq.py and desktop/requirements.txt."
+        )
+
+    shallowest = min(
+        len(path.relative_to(extraction_root).parts) for path in candidates
+    )
+    roots = [
+        path for path in candidates
+        if len(path.relative_to(extraction_root).parts) == shallowest
+    ]
+    if len(roots) != 1:
+        raise RuntimeError("The downloaded ZIP contains multiple possible SteelIQ app roots.")
+    return roots[0]
+
+
+def install(repo: str, branch: str, sha: str) -> None:
+    """Download, validate, then replace the app with automatic rollback."""
+    archive_url = f"https://github.com/{repo}/archive/{sha}.zip"
+    archive_bytes = get(archive_url, timeout=120)
+
+    shutil.rmtree(NEW, ignore_errors=True)
+    NEW.mkdir(parents=True, exist_ok=True)
+    moved_old = False
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as zipped:
+            damaged_member = zipped.testzip()
+            if damaged_member:
+                raise RuntimeError(
+                    f"The downloaded GitHub ZIP is damaged at {damaged_member}."
+                )
+            safe_extract(zipped, NEW)
+
+        project_root = find_app_root(NEW)
+
+        if OLD.exists():
+            shutil.rmtree(OLD)
+        if APP.exists():
+            APP.rename(OLD)
+            moved_old = True
+
+        try:
+            project_root.rename(APP)
+            missing = missing_app_files(APP)
+            if missing:
+                raise RuntimeError(
+                    "The new SteelIQ app is incomplete. Missing: "
+                    + ", ".join(missing)
+                )
+        except Exception:
+            if APP.exists():
+                shutil.rmtree(APP, ignore_errors=True)
+            if moved_old and OLD.exists():
+                OLD.rename(APP)
+                moved_old = False
+            raise
+
+        if OLD.exists():
+            shutil.rmtree(OLD, ignore_errors=True)
+        save_state(repo, branch, sha)
+    finally:
+        shutil.rmtree(NEW, ignore_errors=True)
+
+
+def update(approved: bool = False) -> bool:
+    """Install first copy or offer an update; keep the current app on failures."""
+    state = load_state()
+    try:
+        repo, branch = configuration()
+        latest_sha, latest_message = latest_commit(repo, branch)
+
+        app_valid = is_valid_app(APP)
+        same_install = (
+            app_valid
+            and state.get("repo") == repo
+            and state.get("branch") == branch
+            and state.get("sha") == latest_sha
+        )
+        if same_install:
+            return True
+
+        if not app_valid:
+            missing = ", ".join(missing_app_files(APP))
+            question = (
+                "SteelIQ has not been downloaded to this computer yet.\n\n"
+                f"Source: {repo} ({branch})\n"
+                f"Missing: {missing}\n\n"
+                "Download the public GitHub application files now?"
+            )
+        elif state.get("repo") == repo and state.get("branch") == branch:
+            question = (
+                "A new SteelIQ version is available.\n\n"
+                f"Latest commit: {latest_sha[:10]}\n"
+                f"Changes: {latest_message}\n\n"
+                "Download and install the update now?"
+            )
+        else:
+            question = (
+                f"Download SteelIQ from the public repository {repo} "
+                f"({branch})?"
+            )
+
+        if not approved and not message(question, ask=True):
+            return app_valid
+
+        install(repo, branch, latest_sha)
+        if not is_valid_app(APP):
+            raise RuntimeError("SteelIQ still appears incomplete after installation.")
+        return True
+
+    except Exception as error:
+        if is_valid_app(APP):
+            message(
+                "SteelIQ could not complete the download or update.\n"
+                "The existing application files have been kept.\n\n"
+                f"{error}"
+            )
+            return True
+        message(
+            "SteelIQ could not download its application files.\n"
+            "Check your internet connection and confirm that the GitHub "
+            "repository is public.\n\n"
+            f"{error}"
+        )
+        return False
+
+
+def run_app() -> None:
+    if not is_valid_app(APP):
+        missing = ", ".join(missing_app_files(APP))
+        raise RuntimeError(f"SteelIQ app files are incomplete: {missing}")
+    if not UV.is_file():
+        raise RuntimeError(f"The SteelIQ Python runner is missing: {UV}")
+
+    ROOT.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["STEELIQ_DATA_DIR"] = str(ROOT)
+    env["STEELIQ_CHANNEL"] = configuration()[1]
+    env["UV_CACHE_DIR"] = str(ROOT / "uv-cache")
+
+    command = [
+        str(UV),
+        "run",
+        "--no-project",
+        "--python",
+        "3.12",
+        "--with-requirements",
+        "desktop/requirements.txt",
+        "desktop/steeliq.py",
+    ]
+
+    log_path = ROOT / "launcher.log"
+    with log_path.open("w", encoding="utf-8") as log:
+        try:
+            result = subprocess.run(
+                command,
+                cwd=APP,
+                env=env,
+                stdout=log,
+                stderr=log,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                check=False,
+            )
+        except OSError as error:
+            raise RuntimeError(
+                f"SteelIQ could not start its Chromium desktop runtime.\n\n"
+                f"{error}\n\nSee: {log_path}"
+            ) from error
+
+    if result.returncode:
+        raise RuntimeError(
+            "SteelIQ stopped with an error. The diagnostic log is:\n"
+            f"{log_path}"
+        )
+
+
+def main() -> int:
+    ROOT.mkdir(parents=True, exist_ok=True)
+
+    # Each normal launch checks the public branch. When the app asks to update,
+    # it exits after writing update.flag; this parent process installs and relaunches.
+    while True:
+        requested = FLAG.exists()
+        FLAG.unlink(missing_ok=True)
+
+        if not update(approved=requested):
+            return 1
+
+        if not is_valid_app(APP):
+            return 1
+
+        try:
+            run_app()
+        except Exception as error:
+            message(str(error))
+            return 1
+
+        if not FLAG.exists():
+            return 0
+
+        FLAG.unlink(missing_ok=True)
+        # The app explicitly asked to install; do not show a second confirmation.
+        if not update(approved=True):
+            return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
