@@ -1,9 +1,10 @@
 """Small SteelIQ bootstrap launcher.
 
 The Windows setup ships only this launcher and the uv runtime. On first run,
-it downloads the public SteelIQ repository archive, verifies it, installs it
-with rollback protection, then resolves the Chromium/WebEngine runtime using
-uv. Subsequent launches check GitHub for updates before starting the app.
+it downloads the complete public SteelIQ repository archive, validates it,
+and installs it with rollback protection. uv provisions Python and the
+Chromium/Qt WebEngine dependencies in the user's local cache. Later launches
+check GitHub for updates before starting the app.
 """
 
 from __future__ import annotations
@@ -44,9 +45,7 @@ REQUIRED_APP_FILES = (
     "vendor/three.min.js",
     "vendor/OrbitControls.js",
 )
-PYTHON = HERE / "runtime" / "venv" / "Scripts" / "python.exe"
-BUNDLED_ARCHIVE = HERE / "payload.zip"
-BUNDLED_REVISION_FILE = HERE / "bundled_revision.txt"
+UV = HERE / "uv.exe"
 
 
 def message(text: str, ask: bool = False) -> bool:
@@ -222,8 +221,7 @@ def find_app_root(extraction_root: Path) -> Path:
     }
     if not candidates:
         raise RuntimeError(
-            "The downloaded GitHub ZIP does not contain index.html, "
-            "desktop/steeliq.py and desktop/requirements.txt."
+            "The downloaded GitHub ZIP does not contain the required SteelIQ application files."
         )
 
     shallowest = min(
@@ -283,64 +281,6 @@ def install(repo: str, branch: str, sha: str) -> None:
         if OLD.exists():
             shutil.rmtree(OLD, ignore_errors=True)
         save_state(repo, branch, sha)
-    finally:
-        shutil.rmtree(NEW, ignore_errors=True)
-
-
-def seed_bundled_app() -> bool:
-    """Install the full app checkout embedded in the offline setup."""
-    if is_valid_app(APP):
-        return True
-    if not BUNDLED_ARCHIVE.is_file():
-        return False
-
-    repo, branch = configuration()
-    try:
-        sha = BUNDLED_REVISION_FILE.read_text(encoding="utf-8").strip().lower()
-    except OSError:
-        sha = ""
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise RuntimeError("The offline setup is missing a valid bundled revision.")
-
-    shutil.rmtree(NEW, ignore_errors=True)
-    NEW.mkdir(parents=True, exist_ok=True)
-    moved_old = False
-    try:
-        with zipfile.ZipFile(BUNDLED_ARCHIVE, "r") as zipped:
-            damaged_member = zipped.testzip()
-            if damaged_member:
-                raise RuntimeError(
-                    f"The bundled SteelIQ files are damaged at {damaged_member}."
-                )
-            safe_extract(zipped, NEW)
-
-        project_root = find_app_root(NEW)
-        if OLD.exists():
-            shutil.rmtree(OLD)
-        if APP.exists():
-            APP.rename(OLD)
-            moved_old = True
-
-        try:
-            project_root.rename(APP)
-            missing = missing_app_files(APP)
-            if missing:
-                raise RuntimeError(
-                    "The offline SteelIQ bundle is incomplete. Missing: "
-                    + ", ".join(missing)
-                )
-        except Exception:
-            if APP.exists():
-                shutil.rmtree(APP, ignore_errors=True)
-            if moved_old and OLD.exists():
-                OLD.rename(APP)
-                moved_old = False
-            raise
-
-        if OLD.exists():
-            shutil.rmtree(OLD, ignore_errors=True)
-        save_state(repo, branch, sha)
-        return True
     finally:
         shutil.rmtree(NEW, ignore_errors=True)
 
@@ -418,23 +358,25 @@ def run_app() -> None:
     if not is_valid_app(APP):
         missing = ", ".join(missing_app_files(APP))
         raise RuntimeError(f"SteelIQ app files are incomplete: {missing}")
-    if not PYTHON.is_file():
-        raise RuntimeError(
-            "The offline Python/Chromium runtime is missing. "
-            f"Expected: {PYTHON}"
-        )
+    if not UV.is_file():
+        raise RuntimeError(f"The SteelIQ Python runtime manager is missing: {UV}")
 
     ROOT.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["STEELIQ_DATA_DIR"] = str(ROOT)
     env["STEELIQ_CHANNEL"] = configuration()[1]
     env["STEELIQ_APP_DIR"] = str(APP)
-    # Keep the bundled base Python DLLs discoverable by the venv and Qt processes.
-    python_home = HERE / "runtime" / "python"
-    env["PATH"] = str(python_home) + os.pathsep + env.get("PATH", "")
+    # uv keeps Python and Qt WebEngine outside the replaceable app directory.
+    env["UV_CACHE_DIR"] = str(ROOT / "uv-cache")
 
     command = [
-        str(PYTHON),
+        str(UV),
+        "run",
+        "--no-project",
+        "--python",
+        "3.12",
+        "--with-requirements",
+        str(HERE / "desktop" / "requirements.txt"),
         str(HERE / "desktop" / "steeliq.py"),
     ]
 
@@ -466,15 +408,8 @@ def run_app() -> None:
 def main() -> int:
     ROOT.mkdir(parents=True, exist_ok=True)
 
-    # The installer carries a full repository snapshot, so first launch does
-    # not need GitHub to obtain the application. After seeding, updates are
-    # attempted automatically; any network failure leaves the local app usable.
-    if not is_valid_app(APP):
-        try:
-            seed_bundled_app()
-        except Exception as error:
-            log_update_error(error)
-
+    # First launch downloads the full repository from GitHub. Later launches
+    # compare the installed revision with the configured branch and update it.
     while True:
         FLAG.unlink(missing_ok=True)
 
