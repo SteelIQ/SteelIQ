@@ -25,6 +25,14 @@ try {
         throw "The bundled Python base runtime is incomplete: $pythonHome"
     }
 
+    # Rebase the virtual environment from the GitHub runner's build path to
+    # the final installation folder so the bundled interpreter is relocatable.
+    $config = Join-Path $Destination "venv\\pyvenv.cfg"
+    @(
+        "home = $Destination\\python",
+        "include-system-site-packages = false"
+    ) | Set-Content -LiteralPath $config -Encoding ascii
+
     exit 0
 }
 catch {
