@@ -1,30 +1,37 @@
 # SteelIQ Desktop
 
-SteelIQ Desktop runs the application in the **real Chromium browser executable**
-using Chromium app mode. It does not embed Qt WebEngine.
+SteelIQ Desktop is a small native desktop shell around the unchanged SteelIQ
+web application. It uses **Qt WebEngine, powered by Chromium**, rather than
+launching Chrome for Testing or displaying the Chrome for Testing warning.
 
 ## Small installer
 
-The Windows setup EXE contains only the small bootstrap components:
+The Windows setup EXE contains only the bootstrap components:
 - SteelIQ launcher and repository/channel configuration.
 - The pinned `uv` bootstrap executables.
-- The small Chromium host script and its Python dependency declaration.
+- The desktop shell and its Python dependency declaration.
 
-It does not contain the full SteelIQ repository or the Chromium browser.
+It does not contain the full SteelIQ repository or the Chromium engine runtime.
 
 ## First launch
 
 1. The launcher checks the configured public GitHub branch (`main`).
 2. It downloads the full repository source archive and validates it before
    extracting it to `%LOCALAPPDATA%/SteelIQData/app`.
-3. `uv` provisions Python and Playwright in the user's local cache.
-4. Playwright downloads the actual Chromium browser to
-   `%LOCALAPPDATA%/SteelIQData/chromium`.
-5. SteelIQ opens as a dedicated Chromium app window, using a persistent
-   profile at `%LOCALAPPDATA%/SteelIQData/chromium-profile`.
+3. `uv` provisions Python and PySide6/Qt WebEngine in the user's local cache.
+4. SteelIQ opens in a native desktop window with the Chromium-powered web view.
 
 An internet connection is required on first launch to fetch the source and
-Chromium browser. Later launches reuse the local copies.
+desktop runtime. Later launches reuse the local copies.
+
+## Desktop update strip
+
+A compact strip is provided by the desktop shell above the web application.
+It displays the installed revision and has a **Check for updates** button.
+This UI is outside the SteelIQ website and does not modify the app's HTML/CSS.
+
+When clicked, the shell asks the launcher to check the configured GitHub
+branch. It reports whether the app is current or has been updated.
 
 ## Updates and user data
 
@@ -33,8 +40,8 @@ new commit is available, it downloads and validates the new source archive
 before replacing the installed app. The updater keeps the previous copy if
 replacement fails.
 
-The Chromium profile, browser cache, and exported files are stored separately
-from the source directory, so updating SteelIQ does not remove them.
+User data remains under `%LOCALAPPDATA%/SteelIQData`, separately from the
+replaceable source directory.
 
 ## Build
 
