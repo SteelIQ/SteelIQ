@@ -38,6 +38,11 @@ REQUIRED_APP_FILES = (
     "index.html",
     "main.js",
     "css/variables.css",
+    "vendor/jspdf.umd.min.js",
+    "vendor/jspdf.plugin.autotable.min.js",
+    "vendor/xlsx.full.min.js",
+    "vendor/three.min.js",
+    "vendor/OrbitControls.js",
 )
 PYTHON = HERE / "runtime" / "venv" / "Scripts" / "python.exe"
 BUNDLED_ARCHIVE = HERE / "payload.zip"
