@@ -4,13 +4,13 @@ Unicode True
 !ifndef ROOT_DIR
   !define ROOT_DIR "..\.."
 !endif
-!ifndef UV_DIR
-  !define UV_DIR "${ROOT_DIR}\vendor"
-!endif
 !ifndef OUTPUT_FILE
   !define OUTPUT_FILE "${ROOT_DIR}\dist\SteelIQ-Setup.exe"
 !endif
 
+!ifndef RUNTIME_DIR
+  !define RUNTIME_DIR "${ROOT_DIR}\vendor\python-runtime"
+!endif
 !ifndef PAYLOAD_DIR
   !define PAYLOAD_DIR "${ROOT_DIR}\dist"
 !endif
@@ -32,8 +32,8 @@ VIAddVersionKey "CompanyName" "SteelIQ"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TEXT "SteelIQ Setup installs a local copy of the complete SteelIQ repository. The application can open without GitHub; when internet is available, it checks for updates and installs them automatically. The Chromium desktop runtime may need to be provisioned the first time."
-!define MUI_FINISHPAGE_RUN "$INSTDIR\uvw.exe"
-!define MUI_FINISHPAGE_RUN_PARAMETERS 'run --no-project --python 3.12 launcher.py'
+!define MUI_FINISHPAGE_RUN "$INSTDIR\runtime\python.exe"
+!define MUI_FINISHPAGE_RUN_PARAMETERS '"$INSTDIR\launcher.py"'
 !define MUI_FINISHPAGE_RUN_TEXT "Launch SteelIQ"
 
 !insertmacro MUI_PAGE_WELCOME
@@ -47,9 +47,11 @@ Section "SteelIQ" SecSteelIQ
   SectionIn RO
   SetShellVarContext current
   SetOutPath "$INSTDIR"
+  CreateDirectory "$INSTDIR\runtime"
+  SetOutPath "$INSTDIR\runtime"
+  File /r "${RUNTIME_DIR}\*.*"
+  SetOutPath "$INSTDIR"
 
-  File /oname=uv.exe "${UV_DIR}\uv.exe"
-  File /oname=uvw.exe "${UV_DIR}\uvw.exe"
   File /oname=launcher.py "${ROOT_DIR}\launcher.py"
   File /oname=repo.txt "${ROOT_DIR}\repo.txt"
   File /oname=channel.txt "${ROOT_DIR}\channel.txt"
@@ -63,8 +65,8 @@ Section "SteelIQ" SecSteelIQ
   SetOutPath "$INSTDIR"
 
   CreateDirectory "$SMPROGRAMS\SteelIQ"
-  CreateShortcut "$SMPROGRAMS\SteelIQ\SteelIQ.lnk" "$INSTDIR\uvw.exe" 'run --no-project --python 3.12 launcher.py' "$INSTDIR\uv.exe" 0 SW_SHOWNORMAL "" "Launch SteelIQ"
-  CreateShortcut "$DESKTOP\SteelIQ.lnk" "$INSTDIR\uvw.exe" 'run --no-project --python 3.12 launcher.py' "$INSTDIR\uv.exe" 0 SW_SHOWNORMAL "" "Launch SteelIQ"
+  CreateShortcut "$SMPROGRAMS\SteelIQ\SteelIQ.lnk" "$INSTDIR\runtime\python.exe" '"$INSTDIR\launcher.py"' "$INSTDIR\runtime\python.exe" 0 SW_SHOWNORMAL "" "Launch SteelIQ"
+  CreateShortcut "$DESKTOP\SteelIQ.lnk" "$INSTDIR\runtime\python.exe" '"$INSTDIR\launcher.py"' "$INSTDIR\runtime\python.exe" 0 SW_SHOWNORMAL "" "Launch SteelIQ"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\SteelIQ" "InstallLocation" "$INSTDIR"
@@ -88,8 +90,7 @@ Section "Uninstall"
   Delete "$INSTDIR\desktop\steeliq.py"
   Delete "$INSTDIR\desktop\requirements.txt"
   RMDir "$INSTDIR\desktop"
-  Delete "$INSTDIR\uv.exe"
-  Delete "$INSTDIR\uvw.exe"
+  RMDir /r "$INSTDIR\runtime"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 
