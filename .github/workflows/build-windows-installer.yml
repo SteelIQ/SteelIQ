@@ -15,6 +15,7 @@ on:
       - "launcher.py"
       - "repo.txt"
       - "channel.txt"
+      - "desktop/**"
       - "packaging/windows/**"
       - ".github/workflows/build-windows-installer.yml"
   workflow_dispatch:
@@ -59,8 +60,20 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
           git fetch origin main --depth=1
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch the main branch." }
           $bundleSha = (git rev-parse FETCH_HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $bundleSha -notmatch '^[0-9a-f]{40}        shell: pwsh
+          if ($LASTEXITCODE -ne 0 -or $bundleSha -notmatch '^[0-9a-f]{40}$') {
+            throw "Could not resolve the current main branch revision."
+          }
+          git archive --format=zip --output="dist/payload.zip" $bundleSha
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "dist/payload.zip")) {
+            throw "Could not create the complete repository payload."
+          }
+          Set-Content -Path "dist/bundled_revision.txt" -Value $bundleSha -NoNewline -Encoding ascii
+          Write-Host "Bundled complete SteelIQ repository revision $bundleSha"
+
+      - name: Install NSIS
+        shell: pwsh
         run: |
           choco install nsis --no-progress --yes
           $nsisRoot = [System.Environment]::GetFolderPath('ProgramFilesX86')
@@ -83,47 +96,6 @@ jobs:
           }
 
       - name: Upload offline SteelIQ setup artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: SteelIQ-Setup
-          path: dist/SteelIQ-Setup.exe
-          if-no-files-found: error
-          retention-days: 14
-) {
-            throw "Could not resolve the current main branch revision."
-          }
-          git archive --format=zip --output="dist/payload.zip" $bundleSha
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "dist/payload.zip")) {
-            throw "Could not create the complete repository payload."
-          }
-          Set-Content -Path "dist/bundled_revision.txt" -Value $bundleSha -NoNewline -Encoding ascii
-          Write-Host "Bundled complete SteelIQ repository revision $bundleSha"
-
-      - name: Install NSIS
-        shell: pwsh
-        run: |
-          choco install nsis --no-progress --yes
-          $nsisRoot = [System.Environment]::GetFolderPath('ProgramFilesX86')
-          $makensis = Join-Path $nsisRoot "NSIS\makensis.exe"
-          if (-not (Test-Path $makensis)) {
-            throw "NSIS compiler was not found at $makensis."
-          }
-          "MAKENSIS=$makensis" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
-      - name: Compile small online-bootstrap setup
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-          & $env:MAKENSIS /V3 "/DROOT_DIR=$env:GITHUB_WORKSPACE" "/DUV_DIR=$env:GITHUB_WORKSPACE\vendor" "/DOUTPUT_FILE=$env:GITHUB_WORKSPACE\dist\SteelIQ-Setup.exe" "packaging\windows\SteelIQ.nsi"
-          if ($LASTEXITCODE -ne 0) {
-            throw "makensis failed with exit code $LASTEXITCODE."
-          }
-          if (-not (Test-Path "dist\SteelIQ-Setup.exe")) {
-            throw "The SteelIQ setup output was not created."
-          }
-
-      - name: Upload small installer artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
