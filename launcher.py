@@ -36,8 +36,8 @@ REPO_FILE = HERE / "repo.txt"
 CHANNEL_FILE = HERE / "channel.txt"
 REQUIRED_APP_FILES = (
     "index.html",
-    "desktop/steeliq.py",
-    "desktop/requirements.txt",
+    "main.js",
+    "css/variables.css",
 )
 UV = HERE / "uv.exe"
 
@@ -299,6 +299,7 @@ def run_app() -> None:
     env = os.environ.copy()
     env["STEELIQ_DATA_DIR"] = str(ROOT)
     env["STEELIQ_CHANNEL"] = configuration()[1]
+    env["STEELIQ_APP_DIR"] = str(APP)
     env["UV_CACHE_DIR"] = str(ROOT / "uv-cache")
 
     command = [
@@ -308,8 +309,8 @@ def run_app() -> None:
         "--python",
         "3.12",
         "--with-requirements",
-        "desktop/requirements.txt",
-        "desktop/steeliq.py",
+        str(HERE / "desktop" / "requirements.txt"),
+        str(HERE / "desktop" / "steeliq.py"),
     ]
 
     log_path = ROOT / "launcher.log"
