@@ -424,6 +424,9 @@ def run_app() -> None:
     env["STEELIQ_DATA_DIR"] = str(ROOT)
     env["STEELIQ_CHANNEL"] = configuration()[1]
     env["STEELIQ_APP_DIR"] = str(APP)
+    # Keep the bundled base Python DLLs discoverable by the venv and Qt processes.
+    python_home = HERE / "runtime" / "python"
+    env["PATH"] = str(python_home) + os.pathsep + env.get("PATH", "")
 
     command = [
         str(PYTHON),
