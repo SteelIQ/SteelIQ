@@ -1,21 +1,22 @@
-"""Minimal SteelIQ desktop launcher.
+"""SteelIQ desktop host.
 
-Runs the live SteelIQ web application in Qt WebEngine (Chromium). The
-engineering UI and its features remain on the website; this file only
-provides a small desktop window, persistent browser storage, downloads,
-and a source-version check.
+A minimal Qt WebEngine (Chromium) shell around the locally cached SteelIQ
+web application. The bootstrap launcher downloads and updates the public
+GitHub repository; this process never overwrites the user's browser profile.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
-from PySide6.QtCore import QObject, QRunnable, QSettings, QStandardPaths, Qt, QUrl, Signal, QThreadPool
+from PySide6.QtCore import QObject, QRunnable, QSettings, QStandardPaths, Qt, QUrl, QThreadPool, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -33,9 +34,41 @@ from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngin
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 
-STEELIQ_URL = "https://steeliq.github.io/SteelIQ/"
-GITHUB_COMMIT_API = "https://api.github.com/repos/SteelIQ/SteelIQ/commits/main"
-APP_VERSION = "1.0.0"
+APP_ROOT = Path(__file__).resolve().parents[1]
+INDEX_FILE = APP_ROOT / "index.html"
+REPOSITORY = "SteelIQ/SteelIQ"
+CHANNEL = os.environ.get("STEELIQ_CHANNEL", "feature/desktop-webview")
+COMMIT_API = (
+    f"https://api.github.com/repos/{REPOSITORY}/commits"
+    f"?sha={quote(CHANNEL, safe='')}&per_page=1"
+)
+
+
+def data_root() -> Path:
+    configured = os.environ.get("STEELIQ_DATA_DIR")
+    if configured:
+        root = Path(configured)
+    else:
+        root = Path(
+            QStandardPaths.writableLocation(
+                QStandardPaths.StandardLocation.AppLocalDataLocation
+            )
+        ) / "SteelIQData"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+DATA_ROOT = data_root()
+STATE_FILE = DATA_ROOT / "state.json"
+UPDATE_FLAG = DATA_ROOT / "update.flag"
+
+
+def installed_revision() -> str:
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        return str(state.get("sha") or "").strip().lower()
+    except (OSError, ValueError, TypeError, AttributeError):
+        return ""
 
 
 class VersionSignals(QObject):
@@ -44,7 +77,7 @@ class VersionSignals(QObject):
 
 
 class VersionCheckWorker(QRunnable):
-    """Fetch the latest public repository commit without blocking the UI."""
+    """Check the public GitHub branch without blocking Chromium's UI thread."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -52,61 +85,64 @@ class VersionCheckWorker(QRunnable):
 
     def run(self) -> None:
         request = urllib.request.Request(
-            GITHUB_COMMIT_API,
+            COMMIT_API,
             headers={
                 "Accept": "application/vnd.github+json",
-                "User-Agent": f"SteelIQ-Desktop/{APP_VERSION}",
+                "User-Agent": "SteelIQ-Desktop",
                 "X-GitHub-Api-Version": "2022-11-28",
             },
         )
-
         try:
-            with urllib.request.urlopen(request, timeout=15) as response:
+            with urllib.request.urlopen(request, timeout=20) as response:
                 payload = json.loads(response.read().decode("utf-8"))
 
-            commit = payload.get("commit") or {}
-            metadata = commit.get("author") or {}
-            sha = str(payload.get("sha") or "").strip()
-            message = str(commit.get("message") or "SteelIQ source update").splitlines()[0]
-            date_text = str(metadata.get("date") or "")
-            commit_url = str(payload.get("html_url") or "")
+            if not isinstance(payload, list) or not payload:
+                raise ValueError("GitHub did not return a latest commit.")
 
-            if not sha or not date_text:
-                raise ValueError("GitHub returned incomplete commit information.")
+            latest = payload[0]
+            commit = latest.get("commit") or {}
+            author = commit.get("author") or {}
+            sha = str(latest.get("sha") or "").strip().lower()
+            date_text = str(author.get("date") or "")
+            if len(sha) != 40 or not date_text:
+                raise ValueError("GitHub returned incomplete version information.")
 
             try:
                 commit_date = datetime.fromisoformat(date_text.replace("Z", "+00:00"))
-                local_date = commit_date.astimezone().strftime("%d %b %Y, %I:%M %p")
+                date_label = commit_date.astimezone().strftime("%d %b %Y, %I:%M %p")
             except ValueError:
-                local_date = date_text
+                date_label = date_text
 
+            current = installed_revision()
             self.signals.completed.emit(
                 {
                     "sha": sha,
                     "short_sha": sha[:10],
-                    "message": message,
-                    "date": local_date,
-                    "url": commit_url,
+                    "current": current,
+                    "current_short": current[:10] if current else "unknown",
+                    "update": bool(current and current != sha),
+                    "installed_known": bool(current),
+                    "message": str(commit.get("message") or "No commit message").splitlines()[0],
+                    "date": date_label,
+                    "url": str(latest.get("html_url") or ""),
                 }
             )
         except urllib.error.HTTPError as exc:
-            if exc.code == 403:
-                self.signals.failed.emit(
-                    "GitHub temporarily refused the version check (rate limit or access restriction)."
-                )
-            else:
-                self.signals.failed.emit(f"GitHub returned HTTP {exc.code}.")
+            self.signals.failed.emit(f"GitHub returned HTTP {exc.code}.")
         except (urllib.error.URLError, TimeoutError) as exc:
             self.signals.failed.emit(f"Could not reach GitHub: {exc}")
         except (ValueError, json.JSONDecodeError) as exc:
             self.signals.failed.emit(f"Could not read version information: {exc}")
-        except Exception as exc:  # Keep unexpected network/JSON errors visible and contained.
+        except Exception as exc:
             self.signals.failed.emit(f"Version check failed: {exc}")
 
 
 class SteelIQWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
+        if not INDEX_FILE.is_file():
+            raise FileNotFoundError(f"SteelIQ web application is missing: {INDEX_FILE}")
+
         self.setWindowTitle("SteelIQ Desktop")
         self.resize(1480, 940)
         self.setMinimumSize(920, 640)
@@ -123,15 +159,13 @@ class SteelIQWindow(QMainWindow):
         self._build_ui()
         self._configure_webview()
         self._connect_signals()
-        self.web.setUrl(QUrl(STEELIQ_URL))
+        self.web.setUrl(QUrl.fromLocalFile(str(INDEX_FILE.resolve())))
 
     def _create_profile(self) -> QWebEngineProfile:
-        """Use a named, persistent Chromium profile so browser storage survives restarts."""
-        app_data = Path(
-            QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
-        )
-        storage_dir = app_data / "chromium-profile"
-        cache_dir = app_data / "chromium-cache"
+        """Keep localStorage, cookies and browser cache outside the replaceable app folder."""
+        profile_root = DATA_ROOT / "chromium-profile"
+        storage_dir = profile_root / "storage"
+        cache_dir = profile_root / "cache"
         storage_dir.mkdir(parents=True, exist_ok=True)
         cache_dir.mkdir(parents=True, exist_ok=True)
 
@@ -180,18 +214,18 @@ class SteelIQWindow(QMainWindow):
         self.reload_button.setFixedSize(30, 30)
         bar.addWidget(self.reload_button)
 
-        self.page_title = QLabel("Live engineering workspace", top_bar)
+        self.page_title = QLabel("Local engineering workspace", top_bar)
         self.page_title.setObjectName("pageTitle")
         self.page_title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         bar.addWidget(self.page_title, 1)
 
-        self.status_label = QLabel("Connecting…", top_bar)
+        self.status_label = QLabel("Starting…", top_bar)
         self.status_label.setObjectName("statusLabel")
         bar.addWidget(self.status_label)
 
-        self.version_button = QPushButton("Check version", top_bar)
+        self.version_button = QPushButton("Check for updates", top_bar)
         self.version_button.setObjectName("versionButton")
-        self.version_button.setToolTip("Check the latest SteelIQ source revision on GitHub")
+        self.version_button.setToolTip("Check and install the latest SteelIQ GitHub version")
         self.version_button.setFixedHeight(30)
         bar.addWidget(self.version_button)
 
@@ -256,7 +290,10 @@ class SteelIQWindow(QMainWindow):
         settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
         settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
         settings.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+        # SteelIQ's report/export libraries and typography are loaded from HTTPS CDNs.
+        settings.setAttribute(
+            QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True
+        )
 
     def _connect_signals(self) -> None:
         self.back_button.clicked.connect(self.web.back)
@@ -264,7 +301,7 @@ class SteelIQWindow(QMainWindow):
         self.reload_button.clicked.connect(self.web.reload)
         self.version_button.clicked.connect(self.check_version)
 
-        self.web.loadStarted.connect(lambda: self.status_label.setText("Loading…"))
+        self.web.loadStarted.connect(lambda: self.status_label.setText("Loading workspace…"))
         self.web.loadProgress.connect(
             lambda progress: self.status_label.setText(f"Loading {progress}%")
         )
@@ -276,10 +313,9 @@ class SteelIQWindow(QMainWindow):
     def _on_load_finished(self, succeeded: bool) -> None:
         self.back_button.setEnabled(self.web.history().canGoBack())
         self.forward_button.setEnabled(self.web.history().canGoForward())
-        if succeeded:
-            self.status_label.setText("SteelIQ ready")
-        else:
-            self.status_label.setText("Page load failed — check your connection")
+        self.status_label.setText(
+            "SteelIQ ready" if succeeded else "Page load failed — check the local app files"
+        )
 
     def _on_title_changed(self, title: str) -> None:
         clean_title = (title or "SteelIQ").strip()
@@ -287,7 +323,6 @@ class SteelIQWindow(QMainWindow):
         self.setWindowTitle(f"{clean_title} — SteelIQ Desktop")
 
     def _on_new_window_requested(self, request) -> None:
-        # Keep links and pop-up pages inside this one-window webview.
         request.openIn(self.page)
 
     def _on_download_requested(self, download) -> None:
@@ -318,7 +353,7 @@ class SteelIQWindow(QMainWindow):
 
         self.version_button.setEnabled(False)
         self.version_button.setText("Checking…")
-        self.status_label.setText("Checking GitHub…")
+        self.status_label.setText("Checking public GitHub repository…")
 
         worker = VersionCheckWorker()
         worker.signals.completed.connect(self._on_version_check_completed)
@@ -329,62 +364,72 @@ class SteelIQWindow(QMainWindow):
     def _finish_version_check(self) -> None:
         self._version_worker = None
         self.version_button.setEnabled(True)
-        self.version_button.setText("Check version")
-        if self.web.url().isValid():
-            self.status_label.setText("SteelIQ ready")
+        self.version_button.setText("Check for updates")
+        self.status_label.setText("SteelIQ ready")
 
     def _on_version_check_completed(self, info: dict) -> None:
-        previous_sha = str(self.settings.value("last_checked_source_sha", "") or "")
-        current_sha = info["sha"]
-
-        if previous_sha and previous_sha != current_sha:
-            headline = "A newer SteelIQ source revision was found since your previous check."
-        elif previous_sha:
-            headline = "No newer source revision has appeared since your previous check."
-        else:
-            headline = "Latest SteelIQ source revision retrieved."
-
-        self.settings.setValue("last_checked_source_sha", current_sha)
         self._finish_version_check()
 
-        details = (
-            f"{headline}\n\n"
-            f"Latest source: {info['short_sha']}\n"
-            f"Commit: {info['message']}\n"
-            f"Date: {info['date']}\n\n"
-            "This check reports the latest GitHub source commit. It does not confirm "
-            "that the GitHub Pages deployment has finished. SteelIQ itself is loaded "
-            "from the live website; reload the page to fetch the currently published build."
-        )
+        if info["update"]:
+            details = (
+                "A newer SteelIQ version is available.\n\n"
+                f"Installed: {info['current_short']}\n"
+                f"Available: {info['short_sha']}\n"
+                f"Commit: {info['message']}\n"
+                f"Date: {info['date']}\n\n"
+                "Install now? SteelIQ will close, download the latest public GitHub "
+                "source archive, safely replace the local app files, and restart. "
+                "Your saved project data and Chromium profile are stored separately."
+            )
+            install_label = "Install update & restart"
+        else:
+            details = (
+                "SteelIQ is up to date.\n\n"
+                f"Installed: {info['current_short']}\n"
+                f"Latest: {info['short_sha']}\n"
+                f"Commit: {info['message']}\n"
+                f"Date: {info['date']}\n\n"
+                "The desktop app checks the public SteelIQ GitHub branch."
+            )
+            install_label = ""
 
         dialog = QMessageBox(self)
-        dialog.setWindowTitle("SteelIQ version check")
+        dialog.setWindowTitle("SteelIQ updates")
         dialog.setIcon(QMessageBox.Icon.Information)
         dialog.setText(details)
-        reload_button = dialog.addButton(
-            "Reload website", QMessageBox.ButtonRole.AcceptRole
-        )
+
+        install_button = None
+        if info["update"]:
+            install_button = dialog.addButton(
+                install_label, QMessageBox.ButtonRole.AcceptRole
+            )
         source_button = dialog.addButton(
-            "View source commit", QMessageBox.ButtonRole.ActionRole
+            "View GitHub commit", QMessageBox.ButtonRole.ActionRole
         )
         dialog.addButton("Close", QMessageBox.ButtonRole.RejectRole)
         dialog.exec()
 
         clicked = dialog.clickedButton()
-        if clicked is reload_button:
-            self.web.reload()
+        if clicked is install_button:
+            self._request_update()
         elif clicked is source_button and info.get("url"):
             QDesktopServices.openUrl(QUrl(info["url"]))
 
     def _on_version_check_failed(self, message: str) -> None:
         self._finish_version_check()
-        self.status_label.setText("Version check unavailable")
         QMessageBox.warning(
             self,
-            "Could not check SteelIQ version",
-            f"{message}\n\nThe web application remains available; this only affects "
-            "the GitHub source-version check.",
+            "Could not check SteelIQ updates",
+            f"{message}\n\nThe currently installed SteelIQ version remains available.",
         )
+
+    def _request_update(self) -> None:
+        DATA_ROOT.mkdir(parents=True, exist_ok=True)
+        temporary = UPDATE_FLAG.with_suffix(".tmp")
+        temporary.write_text("update requested from SteelIQ desktop", encoding="utf-8")
+        temporary.replace(UPDATE_FLAG)
+        self.status_label.setText("Restarting to install update…")
+        self.close()
 
 
 def main() -> int:
