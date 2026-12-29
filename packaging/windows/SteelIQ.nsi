@@ -32,7 +32,6 @@ VIAddVersionKey "CompanyName" "SteelIQ"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TEXT "SteelIQ Setup installs a local copy of the complete SteelIQ repository. The application can open without GitHub; when internet is available, it checks for updates and installs them automatically. The Chromium desktop runtime may need to be provisioned the first time."
-!define MUI_FINISHPAGE_RUN "$INSTDIR\runtime\venv\Scripts\python.exe"
 !define MUI_FINISHPAGE_RUN_PARAMETERS '"$INSTDIR\launcher.py"'
 !define MUI_FINISHPAGE_RUN_TEXT "Launch SteelIQ"
 
