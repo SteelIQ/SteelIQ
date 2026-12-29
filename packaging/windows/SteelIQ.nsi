@@ -53,9 +53,9 @@ Section "SteelIQ" SecSteelIQ
   SetOutPath "$INSTDIR"
 
   ; Make the bundled virtual environment portable after installation.
-  FileOpen $0 "$INSTDIR\\runtime\\venv\\pyvenv.cfg" "w"
-  FileWrite $0 "home = $INSTDIR\\runtime\\python$\\r$\\n"
-  FileWrite $0 "include-system-site-packages = false$\\r$\\n"
+  FileOpen $0 "$INSTDIR\runtime\venv\pyvenv.cfg" "w"
+  FileWrite $0 "home = $INSTDIR\runtime\python$\r$\n"
+  FileWrite $0 "include-system-site-packages = false$\r$\n"
   FileClose $0
 
   File /oname=launcher.py "${ROOT_DIR}\launcher.py"
@@ -71,8 +71,8 @@ Section "SteelIQ" SecSteelIQ
   SetOutPath "$INSTDIR"
 
   CreateDirectory "$SMPROGRAMS\SteelIQ"
-  CreateShortcut "$SMPROGRAMS\SteelIQ\SteelIQ.lnk" "$INSTDIR\runtime\python.exe" '"$INSTDIR\launcher.py"' "$INSTDIR\runtime\python.exe" 0 SW_SHOWNORMAL "" "Launch SteelIQ"
-  CreateShortcut "$DESKTOP\SteelIQ.lnk" "$INSTDIR\runtime\python.exe" '"$INSTDIR\launcher.py"' "$INSTDIR\runtime\python.exe" 0 SW_SHOWNORMAL "" "Launch SteelIQ"
+  CreateShortcut "$SMPROGRAMS\SteelIQ\SteelIQ.lnk" "$INSTDIR\runtime\venv\Scripts\python.exe" '"$INSTDIR\launcher.py"' "$INSTDIR\runtime\venv\Scripts\python.exe" 0 SW_SHOWNORMAL "" "Launch SteelIQ"
+  CreateShortcut "$DESKTOP\SteelIQ.lnk" "$INSTDIR\runtime\venv\Scripts\python.exe" '"$INSTDIR\launcher.py"' "$INSTDIR\runtime\venv\Scripts\python.exe" 0 SW_SHOWNORMAL "" "Launch SteelIQ"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\SteelIQ" "InstallLocation" "$INSTDIR"
