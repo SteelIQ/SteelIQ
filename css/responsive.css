@@ -1,0 +1,117 @@
+/* Compact application shell: panels become on-demand drawers on tablets/phones. */
+.responsive-panel-toggle { display: none; }
+
+@media (max-width: 1120px) {
+  #app {
+    min-width: 0;
+    grid-template-rows: 44px minmax(0, 1fr) 26px;
+  }
+  #toolbar {
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    gap: 3px;
+  }
+  #toolbar::-webkit-scrollbar { display: none; }
+  .responsive-panel-toggle {
+    display: inline-flex;
+    flex: 0 0 30px;
+    width: 30px;
+    height: 30px;
+    justify-content: center;
+    align-items: center;
+    border: 1px solid var(--border);
+    background: var(--bg-panel-alt);
+    color: var(--text-secondary);
+  }
+  .responsive-panel-toggle svg { width: 16px; height: 16px; }
+  .responsive-panel-toggle[aria-expanded="true"] {
+    color: var(--accent);
+    background: var(--accent-dim);
+    border-color: var(--accent);
+  }
+
+  #body {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    grid-template-columns: 48px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  #nav-rail {
+    grid-column: 1;
+    grid-row: 1;
+    position: relative;
+    z-index: 26;
+    min-width: 0;
+  }
+  #workspace {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+  #body #panel-left,
+  #body #panel-right {
+    display: none !important;
+    position: absolute !important;
+    top: 0;
+    bottom: 0;
+    height: 100%;
+    min-width: 0 !important;
+    width: min(320px, calc(100vw - 58px)) !important;
+    max-width: calc(100vw - 58px);
+    overflow: hidden;
+    z-index: 24;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .24);
+  }
+  #body.mobile-left-open #panel-left {
+    display: flex !important;
+    left: 48px;
+    right: auto;
+  }
+  #body.mobile-right-open #panel-right {
+    display: flex !important;
+    left: auto;
+    right: 0;
+  }
+  #body.mobile-left-open::before,
+  #body.mobile-right-open::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    background: rgba(0, 0, 0, .28);
+  }
+  #body #resizer-left,
+  #body #resizer-right { display: none !important; }
+  #workspace > * { min-width: 0; }
+  #statusbar { min-width: 0; overflow: hidden; white-space: nowrap; }
+}
+
+@media (max-width: 560px) {
+  #toolbar { padding: 0 5px; gap: 2px; }
+  .toolbar-brand { gap: 5px; padding-right: 3px; flex: 0 0 auto; }
+  .toolbar-brand > span:not(.mark) { display: none; }
+  .toolbar-brand .mark { width: 19px; height: 19px; }
+  .toolbar-group { gap: 1px; padding: 0 4px; flex: 0 0 auto; }
+  .toolbar-group.project-actions .tbtn span,
+  #btn-new-column span { display: none; }
+  .toolbar-spacer { flex: 0 0 2px; }
+  #select-design-code { max-width: 84px; }
+  #body { grid-template-columns: 42px minmax(0, 1fr); }
+  #nav-rail { padding-top: 5px; }
+  .rail-btn { width: 34px; height: 34px; }
+  #body #panel-left,
+  #body #panel-right {
+    width: min(300px, calc(100vw - 50px)) !important;
+    max-width: calc(100vw - 50px);
+  }
+  #body.mobile-left-open #panel-left { left: 42px; }
+  #statusbar .sep,
+  #statusbar #status-qty,
+  #statusbar > span:last-child { display: none; }
+}

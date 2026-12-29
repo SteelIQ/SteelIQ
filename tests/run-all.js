@@ -243,3 +243,38 @@ function approx(a, b, tol) { return Math.abs(a - b) <= tol; }
 // =========================================================================
 console.log(`\n${pass} passed, ${fail} failed.`);
 process.exitCode = fail > 0 ? 1 : 0;
+// Building Modeler data model (schema, validation, analytical derivation).
+require('./building-tests.js');
+// CAD-style Building Modeler point command geometry and prompt tests.
+require('./placement-tests.js');
+// Adaptive 3D construction-grid layout (empty model + structural axes).
+require('./building-grid-tests.js');
+
+// Screen-space object snaps, grid inferences and construction snap geometry.
+require('./building-snap-tests.js');
+
+// Primary and sub-workstation shell checks for the Building Modeler UI.
+require('./building-workspace-ui-tests.js');
+// CAD-grid-backed 2D Building Modeler workstation, geometry and DXF exports.
+require('./building-plan2d-tests.js');
+
+// Editable bay dimensions, grid locking and attached-geometry propagation.
+require('./building-grid-dimension-tests.js');
+
+// Beam member analysis, preliminary IS 456 checks and BBS regression tests.
+require('./beam-tests.js');
+// Beam schedule / physical member instance persistence and invalidation tests.
+require('./beam-state-tests.js');
+
+// Beam module wiring, visibility and interactive link-handler regression guards.
+require('./beam-ui-tests.js');
+
+// Beam CAD-grid elevation, calculated response SVGs and detailed BBS sheet checks.
+require('./beam-cad-svg-tests.js');
+
+// Foundation profile geometry, geotechnical pressure, pile reactions, selected
+// IS 456 checks, reinforcement candidates and full-size CAD/SVG/BBS outputs.
+require('./footing-tests.js');
+
+// Slab panel analysis, CAD-grid SVGs, BBS and shared physical panel instance tests.
+require('./slab-tests.js');

@@ -1,0 +1,34 @@
+/** v45 regression: Move must not translate the entire building by default. */
+'use strict';
+global.window = global;
+global.App = global.App || {};
+require('../modules/column/columnTypes.js');
+require('../modules/structural/structuralTypes.js');
+require('../modules/building/buildingModel.js');
+const B = global.App.BuildingModel;
+let pass = 0, fail = 0;
+function check(label, condition) { if (condition) pass += 1; else { fail += 1; console.log(`FAIL: ${label}`); } }
+const model = B.createDefaultModel();
+const ground = model.storeys[0], first = model.storeys[1];
+const column = B.createElement('column', { name: 'C1', x: 0, y: 0, baseStoreyId: ground.id, topStoreyId: first.id, width: 300, depth: 450 });
+const beam = B.createElement('beam', { name: 'B1', start: { x: 0, y: 0, z: 3000 }, end: { x: 4000, y: 0, z: 3000 }, levelStoreyId: first.id, width: 230, depth: 450 });
+const isolated = B.createElement('column', { name: 'C2', x: 9000, y: 9000, baseStoreyId: ground.id, topStoreyId: first.id });
+model.physicalElements.push(column, beam, isolated);
+const defaultIds = B.getMoveElementIds(model, column.id);
+check('default move scope contains only the picked element', defaultIds.length === 1 && defaultIds[0] === column.id);
+check('default move scope excludes connected beam', !defaultIds.includes(beam.id));
+check('default move scope excludes remote element', !defaultIds.includes(isolated.id));
+const explicitIds = B.getMoveElementIds(model, column.id, { includeConnected: true });
+check('connected structure is included only after explicit opt-in', explicitIds.includes(column.id) && explicitIds.includes(beam.id));
+check('explicit connected scope still excludes a remote isolated element', !explicitIds.includes(isolated.id));
+check('missing selected element resolves to an empty move scope', B.getMoveElementIds(model, 'missing').length === 0);
+const fs = require('fs'), path = require('path');
+const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+const workspace = fs.readFileSync(path.join(__dirname, '../workspaces/building/buildingWorkspace.js'), 'utf8');
+check('connected structure checkbox is unchecked in the default UI', /id="building-move-connected"(?![^>]*checked)/.test(html));
+check('workspace initializes connected movement as disabled', /let moveConnectedGroup = false;/.test(workspace));
+check('move command uses the centralized safe move-scope resolver', (workspace.match(/Model\.getMoveElementIds/g) || []).length >= 2);
+check('command prompt says selected element only by default', workspace.includes('Only the selected element is previewed.'));
+check('single-element move toast does not claim connected members moved', workspace.includes("movedCount > 1 ? `Moved ${source.name} and ${movedCount - 1} connected element(s)` : `Moved ${source.name}`"));
+console.log(`v45 move-scope tests: ${pass} passed, ${fail} failed`);
+if (fail) process.exitCode = 1;

@@ -1,0 +1,8 @@
+SteelIQ v41 automated verification
+
+Full regression: 35/35 suites passed.
+Dedicated construction-guide tests: 35 passed, 0 failed.
+Building snap tests: 34 passed, 0 failed.
+JavaScript syntax checks: 149/149 passed (node --check).
+ZIP integrity: passed (unzip -t).
+Live browser/WebGL test: not run in this environment.

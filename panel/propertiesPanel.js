@@ -17,12 +17,13 @@
   const { ColumnTypes, CONCRETE_GRADES, STEEL_GRADES, DESIGN_CODES, BAR_DIAMETERS } = global.App;
 
   const root = () => document.getElementById('properties-body');
-  const panelTitle = () => document.querySelector('#panel-right .panel-title');
+  const panelTitle = () => document.getElementById('column-property-group');
 
   /** Active Cross-Section sub-workstation. Controls which property group
    *  is shown in the right panel. Dummy sections (member, detailing) still
    *  switch the panel so the chrome feels complete. */
   let activeWs = 'geometry';
+  let pendingPanelRefresh = false;
 
   const WS_TITLES = {
     geometry: 'Geometry',
@@ -33,6 +34,47 @@
     member: 'Member Data',
     detailing: 'Detailing Rules',
   };
+
+
+  function htmlEscape(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function renderInstanceContext(definition) {
+    const model = state.buildingModel;
+    const linked = state.getColumnInstances(definition.id);
+    const selected = linked.find((element) => element.id === state.selectedColumnInstanceId) || null;
+    const registry = global.App.StructuralRegistry;
+    const positions = linked.map((element) => registry ? registry.gridPositionName(model, element) : '—');
+    if (!selected) {
+      return `
+        <div class="column-instance-context">
+          <div class="column-instance-context-head"><span>Schedule type</span><strong>${htmlEscape(definition.name)}</strong></div>
+          <div class="column-instance-context-meta">${linked.length} linked 3D instance${linked.length === 1 ? '' : 's'}${linked.length ? ` · Positions: ${htmlEscape(positions.join(', '))}` : ' · No model columns linked yet'}</div>
+          <div class="column-instance-context-hint">Select an instance under ${htmlEscape(definition.name)} in the Column Schedule to inspect its grid position and model link.</div>
+        </div>`;
+    }
+    const position = registry ? registry.gridPositionName(model, selected) : '—';
+    const base = (model.storeys || []).find((level) => level.id === selected.baseStoreyId);
+    const top = (model.storeys || []).find((level) => level.id === selected.topStoreyId);
+    const displayName = registry ? registry.instanceName(model, definition.name, selected) : `${definition.name} - ${position}`;
+    return `
+      <div class="column-instance-context is-selected">
+        <div class="column-instance-context-head"><span>Selected model instance</span><strong>${htmlEscape(displayName)}</strong></div>
+        <div class="column-instance-context-grid">
+          <div><span>Type</span><strong>${htmlEscape(definition.name)}</strong></div>
+          <div><span>Grid position</span><strong>${htmlEscape(position)}</strong></div>
+          <div><span>Storey span</span><strong>${htmlEscape((base ? base.shortName : '?') + ' → ' + (top ? top.shortName : '?'))}</strong></div>
+          <div><span>3D element</span><strong>${htmlEscape(selected.id)}</strong></div>
+          <div><span>Instance loads</span><strong>${htmlEscape((selected.instanceLoads || {}).status || 'not-calculated')}</strong></div>
+        </div>
+        <div class="column-instance-context-actions">
+          <button class="btn btn-primary" type="button" id="column-instance-show-model">Show in 3D</button>
+          <button class="btn btn-danger-outline" type="button" id="column-instance-unlink">Unlink instance</button>
+        </div>
+        <div class="column-instance-context-hint">Section and reinforcement properties are shared by this schedule type. Load data/results are stored separately on each physical instance.</div>
+      </div>`;
+  }
 
   // ---- cross-tie anchor helpers -----------------------------------------
   // A resolved bar (from Geometry.resolveBars) is identified by
@@ -128,8 +170,9 @@
   }
 
   function setPanelTitle(ws) {
-    const title = panelTitle();
-    if (title) title.textContent = WS_TITLES[ws] || 'Properties';
+    const shared = global.App.SharedPropertiesPanel;
+    if (shared) shared.setGroup(panelTitle(), Object.entries(WS_TITLES).map(([value, label]) => ({ value, label })), ws, setWorkstation, { ariaLabel: 'Column property group' });
+    else { const title = panelTitle(); if (title) title.textContent = WS_TITLES[ws] || 'Properties'; }
   }
 
   function dummySection(title, lines) {
@@ -142,7 +185,8 @@
   }
 
   function renderSection(col, resolvedBars, ws) {
-    const typeOptions = Object.keys(ColumnTypes).map((key) => ({ value: key, text: ColumnTypes[key].label }));
+    const sharedColumnProfiles = global.App.StructuralTypes ? global.App.StructuralTypes.list('column') : Object.keys(ColumnTypes).map((key) => ({ key, label: ColumnTypes[key].label }));
+    const typeOptions = sharedColumnProfiles.map((profile) => ({ value: profile.key, text: profile.label }));
     const geoSchema = ColumnTypes[col.type];
 
     if (ws === 'geometry') {
@@ -152,6 +196,7 @@
           ${fieldSelect('Column Type', col.type, typeOptions, 'type')}
           ${geoSchema.fields.map((f) => fieldNumber(f.label, col.geometry[f.key], f.unit, null, { min: f.min, step: f.step, bindKey: 'geometry.' + f.key })).join('')}
           ${global.App.COMMON_FIELDS.map((f) => fieldNumber(f.label, col.geometry[f.key], f.unit, null, { min: f.min, step: f.step, bindKey: 'geometry.' + f.key })).join('')}
+          <div class="field-hint" style="margin-top:8px;">Shared section definition: <strong>column.${htmlEscape(col.type)}</strong>. The same cross-section type is used by the Building Modeler for linked physical columns.</div>
           ${geoSchema.note ? `<div class="notice">${infoIcon()}<span>${geoSchema.note}</span></div>` : ''}
         </div>`;
     }
@@ -225,12 +270,40 @@
     return `<div class="panel-empty">Unknown section.</div>`;
   }
 
+  function panelHasFocusedField() {
+    const el = root();
+    const active = document.activeElement;
+    return !!(el && active && el.contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName));
+  }
+
+  function refreshWhenSafe() {
+    if (panelHasFocusedField()) {
+      pendingPanelRefresh = true;
+      return;
+    }
+    pendingPanelRefresh = false;
+    render();
+  }
+
+  function flushPendingPanelRefresh() {
+    if (!pendingPanelRefresh) return;
+    global.setTimeout(() => {
+      if (!panelHasFocusedField() && pendingPanelRefresh) {
+        pendingPanelRefresh = false;
+        render();
+      }
+    }, 0);
+  }
+
   function render() {
     const col = state.getSelected();
     const el = root();
     setPanelTitle(activeWs);
+    const shared = global.App.SharedPropertiesPanel;
+    if (shared) shared.setActiveButtons('.cs-ws-btn[data-ws]', 'ws', activeWs);
 
     if (!col) {
+      if (shared) shared.setGroup(panelTitle(), Object.entries(WS_TITLES).map(([value, label]) => ({ value, label })), activeWs, null, { ariaLabel: 'Column property group', disabled: true });
       el.innerHTML = `<div class="panel-empty">No column selected.<br>Choose one from the list, or create a new one.</div>`;
       return;
     }
@@ -242,16 +315,37 @@
     // bar identities, never stale ones.
     const resolvedBars = Geometry.resolveBars(col).bars;
 
-    el.innerHTML = renderSection(col, resolvedBars, activeWs);
+    el.innerHTML = renderInstanceContext(col) + renderSection(col, resolvedBars, activeWs);
     bindInputs(col, resolvedBars);
+
+    const showInstance = document.getElementById('column-instance-show-model');
+    if (showInstance) showInstance.addEventListener('click', () => {
+      const elementId = state.selectedColumnInstanceId;
+      if (!elementId) return;
+      state.selectBuildingElement(elementId);
+      state.setModule('building');
+      if (global.App.BuildingWorkspace) global.App.BuildingWorkspace.render();
+      if (global.App.BuildingViewport) global.requestAnimationFrame(() => global.App.BuildingViewport.activate());
+    });
+    const unlinkInstance = document.getElementById('column-instance-unlink');
+    if (unlinkInstance) unlinkInstance.addEventListener('click', () => {
+      const elementId = state.selectedColumnInstanceId;
+      if (!elementId) return;
+      const instance = (state.buildingModel.physicalElements || []).find((item) => item.id === elementId);
+      const position = global.App.StructuralRegistry ? global.App.StructuralRegistry.gridPositionName(state.buildingModel, instance) : '';
+      if (confirm(`Unlink ${col.name} - ${position} from this schedule type? The physical 3D column will remain in the model.`)) {
+        state.unlinkBuildingColumn(col.id, elementId);
+        global.App.Toast.show('3D column unlinked; physical geometry was retained.');
+      }
+    });
   }
 
   function setWorkstation(ws) {
     if (!WS_TITLES[ws]) return;
     activeWs = ws;
-    document.querySelectorAll('.cs-ws-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.ws === ws);
-    });
+    const shared = global.App.SharedPropertiesPanel;
+    if (shared) shared.setActiveButtons('.cs-ws-btn[data-ws]', 'ws', ws);
+    else document.querySelectorAll('.cs-ws-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.ws === ws));
     render();
   }
 
@@ -566,11 +660,17 @@
   }
 
   function init() {
-    bus.on('state:selected', render);
-    bus.on('state:loaded', render);
-    bus.on('column:added', render);
+    // A property edit can originate in the inspector, undo/redo, a linked
+    // Building Modeler element, or a schedule operation. Keep the inspector
+    // current, but never replace a control while the user is typing in it.
+    ['state:selected', 'state:loaded', 'column:added', 'column:instance-selected',
+      'column:updated', 'building:changed', 'state:changed'].forEach((eventName) => {
+      bus.on(eventName, refreshWhenSafe);
+    });
+    const el = root();
+    if (el) el.addEventListener('focusout', flushPendingPanelRefresh);
 
-    document.querySelectorAll('.cs-ws-btn').forEach((btn) => {
+    document.querySelectorAll('.cs-ws-btn[data-ws]').forEach((btn) => {
       btn.addEventListener('click', () => setWorkstation(btn.dataset.ws));
     });
 

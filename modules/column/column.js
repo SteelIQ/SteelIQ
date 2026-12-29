@@ -147,6 +147,8 @@
       name: overrides.name || 'C1',
       quantity: 1,
       type,
+      typeDefinitionId: `column.${type}`,
+      profileType: type,
       geometry,
       concreteGrade: 'M25',
       steelGrade: 'Fe500',

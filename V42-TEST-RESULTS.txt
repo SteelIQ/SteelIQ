@@ -1,0 +1,18 @@
+SteelIQ v42 — build verification
+
+Automated regression:
+  node tests/all.js
+  Result: 35/35 suites passed.
+
+JavaScript syntax:
+  node --check run for every *.js file in this version folder.
+  Result: 149/149 files passed.
+
+Focused suites:
+  building-snap-tests.js: 34 passed, 0 failed
+  construction-guide-tests.js: 41 passed, 0 failed
+  building-plan2d-tests.js: 29 passed, 0 failed
+
+Not performed:
+  Live browser/WebGL pointer-interaction verification.
+  GitHub commit or push.

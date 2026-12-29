@@ -1,0 +1,22 @@
+SteelIQ v51 — Column & Staircase Properties Stabilization
+=========================================================
+
+Automated regression suites: 43/43 passed (each suite executed individually).
+Focused property-panel stability checks: 14 passed, 0 failed.
+Shared structural model connectivity checks: 35 passed, 0 failed.
+Staircase calculation / geometry tests: 36 passed, 0 failed.
+
+JavaScript syntax: 157 files checked, 0 failures.
+HTML IDs: 425 scanned, 0 duplicates.
+Local script references: 117 checked, 0 missing.
+Local stylesheet references: 12 checked, 0 missing.
+
+Coverage added:
+- Column property inspector refresh subscriptions and focus-safe updates.
+- Staircase linked-instance context and Show in 3D / Unlink actions.
+- Schedule-level quantity/story/status routing.
+- Physical-instance usage and design-code restoration.
+- Property field sizing and horizontally scrollable result tables.
+
+Browser note: Chromium did not complete its headless startup in this environment.
+No live visual or interactive browser/WebGL pass is claimed.

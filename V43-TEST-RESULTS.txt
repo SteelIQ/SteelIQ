@@ -1,0 +1,22 @@
+SteelIQ v43 — build verification
+
+Automated regression:
+  node tests/all.js
+  Result: 36/36 suites passed.
+  New v43 suite: advanced-guide-editing-tests.js — 25 passed, 0 failed.
+
+Existing related suites:
+  construction-guide-tests.js — 41 passed, 0 failed.
+  building-snap-tests.js — 34 passed, 0 failed.
+  building-workspace-ui-tests.js — 78 passed, 0 failed.
+
+JavaScript syntax:
+  node --check run for every *.js file in this version folder.
+  Result: 150/150 files passed.
+
+ZIP integrity:
+  Verified after packaging.
+
+Not performed:
+  Live browser/WebGL pointer-interaction verification.
+  GitHub commit or push.

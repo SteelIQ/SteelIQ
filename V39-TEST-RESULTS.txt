@@ -1,0 +1,36 @@
+PASS  beam-cad-svg-tests.js              Beam CAD / SVG / BBS tests: 15 passed, 0 failed.
+PASS  beam-state-tests.js                Beam state integration: 17 passed, 0 failed.
+PASS  beam-tests.js                      Beam engine: 40 passed, 0 failed.
+PASS  beam-ui-tests.js                   Beam UI integration: 16 passed, 0 failed.
+PASS  building-grid-dimension-tests.js   Building grid dimension checks: 18 passed, 0 failed
+PASS  building-grid-tests.js             Building Modeler grid tests: 20 passed, 0 failed
+PASS  building-plan2d-tests.js           Building 2D Plan checks: 29 passed, 0 failed
+PASS  building-snap-tests.js             Building snap tests: 34 passed, 0 failed
+PASS  building-startup-tests.js          Building startup interaction tests: 6 passed, 0 failed
+PASS  building-state-tests.js            Building Modeler state tests: 32 passed, 0 failed
+PASS  building-tests.js                  Building Modeler tests: 28 passed, 0 failed
+PASS  building-workspace-ui-tests.js     Building workstation UI checks: 78 passed, 0 failed
+PASS  bulk-slab-analysis-tests.js        Bulk slab analysis tests: 34 passed, 0 failed
+PASS  column-link-tests.js               Column link tests: 19 passed, 0 failed
+PASS  column-link-ui-tests.js            Column link UI checks: 9 passed, 0 failed
+PASS  first-run-onboarding-tests.js      First-run onboarding tests: 14 passed, 0 failed
+PASS  footing-tests.js                   Footing engine / CAD / BBS / state: 65 passed, 0 failed.
+PASS  loadtakedown-tests.js              Load take-down tests: 19 passed, 0 failed
+PASS  model-audit-tests.js               Model audit tests: 12 passed, 0 failed
+PASS  model-connectivity-tests.js        Shared structural model connectivity tests: 29 passed, 0 failed
+PASS  placement-tests.js                 Building placement tests: 38 passed, 0 failed
+PASS  project-lifecycle-tests.js         Project lifecycle and template tests: 91 passed, 0 failed
+PASS  run-all.js                         Slab engine / CAD / BBS / state: 78 passed, 0 failed.
+PASS  shared-properties-panel-tests.js   Shared properties panel checks: 15 passed, 0 failed
+PASS  shared-selection-consistency-tests.js Shared selection consistency tests: 74 passed, 0 failed
+PASS  slab-tests.js                      Slab engine / CAD / BBS / state: 78 passed, 0 failed.
+PASS  stair-tests.js                     36 passed, 0 failed.
+PASS  statusbar-tests.js                 Status bar tests: 5 passed, 0 failed
+PASS  structural-types-tests.js          Structural type catalogue tests: 40 passed, 0 failed
+PASS  toolbar-actions-tests.js           Toolbar actions tests: 5 passed, 0 failed
+PASS  toolbox-module-scope-tests.js      Toolbox module-scope tests: 8 passed, 0 failed
+PASS  wall-module-tests.js               RCC wall module tests: 19 passed, 0 failed
+PASS  wall-state-tests.js                RCC wall state integration: 11 passed
+PASS  workspace-qa-ui-tests.js           Workspace QA UI checks: 13 passed, 0 failed
+
+34/34 suites passed.

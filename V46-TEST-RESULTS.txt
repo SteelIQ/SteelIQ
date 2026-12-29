@@ -1,0 +1,25 @@
+SteelIQ v46 — Verification Results
+==================================
+Automated regression: PASS — 39/39 suites passed (node tests/all.js)
+Focused v46 command-properties and 2D display suite: PASS — 25 passed, 0 failed
+JavaScript syntax: PASS — 153 JavaScript files parsed, 0 syntax errors
+Static HTML IDs: PASS — 422 IDs, 422 unique, no duplicates
+
+Coverage includes:
+- Contextual right-side command Properties header/body and section visibility.
+- Move connected-structure setting mounted in the right panel and unchecked by default.
+- Construction Guide count, place/manage controls, selected-guide editor and instructions mounted in the right panel.
+- Structural profile, active workplane and snapping/inference settings mounted in the right panel.
+- Construction grid & ground plane setting aligned in the View & Display properties panel.
+- 2D CAD grid, structural grids, X/Y axis toggles, grid labels, element labels, slabs, footings/piles, grid snap and object snap controls.
+- Master structural-grid switch disables X/Y controls while preserving their individual selected states.
+- 2D SVG output independently shows/hides X and Y structural axes.
+- 2D DXF export independently filters X and Y structural axes.
+- 2D element selection restores the element Properties inspector in Draw & Select.
+- Panel body display overrides legacy panel rules and remains scrollable.
+
+Not verified in this package run:
+- Live browser interaction or pixel-level UI review.
+- Live WebGL scene rendering.
+- Manual use against the user's populated project.
+- GitHub commit/push or hosted deployment.

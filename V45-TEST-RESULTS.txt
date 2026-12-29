@@ -1,0 +1,26 @@
+SteelIQ v45 — Verification Results
+==================================
+Automated regression: PASS — 38/38 suites passed (node tests/all.js)
+Focused v45 move-scope suite: PASS — 11 passed, 0 failed
+Legacy v44 element-editing suite updated for v45 default: PASS — 24 passed, 0 failed
+JavaScript syntax: PASS — 152 JavaScript files parsed, 0 syntax errors
+
+Coverage includes:
+- A move defaults to only the selected physical element.
+- Connected members are included only when the optional control is deliberately enabled.
+- A remote isolated element is excluded from connected-component movement.
+- Missing selected IDs resolve to an empty move scope.
+- UI checkbox is unchecked by default.
+- Workspace uses the centralized BuildingModel.getMoveElementIds() resolver.
+- Move title, prompts and completion toast reflect the actual move scope.
+- Existing geometry translation, IDs, links, cache invalidation, snapping and model QA regressions.
+
+Not verified in this package run:
+- Live browser interaction and WebGL rendering.
+- Manual move operation against a populated user project.
+- GitHub commit/push or hosted deployment.
+
+Scope note:
+- The optional connected-structure mode intentionally still moves the full connected analytical component.
+- Default Move is selected-element-only to avoid accidental whole-building movement.
+- Move remains XY-plan only; vertical movement is not implemented.

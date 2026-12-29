@@ -1,0 +1,3 @@
+SteelIQ v52
+Module Design / Drawing Workstations & Contextual Toolbox Refactor
+Base: v51

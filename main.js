@@ -8,6 +8,48 @@
 (function () {
   'use strict';
 
+  function wireResponsivePanels() {
+    const body = document.getElementById('body');
+    const leftToggle = document.getElementById('btn-toggle-left-panel');
+    const rightToggle = document.getElementById('btn-toggle-right-panel');
+    if (!body || !leftToggle || !rightToggle) return;
+
+    const isCompact = () => window.matchMedia('(max-width: 1120px)').matches;
+    const syncButtons = () => {
+      leftToggle.setAttribute('aria-expanded', body.classList.contains('mobile-left-open') ? 'true' : 'false');
+      rightToggle.setAttribute('aria-expanded', body.classList.contains('mobile-right-open') ? 'true' : 'false');
+    };
+    const close = () => {
+      body.classList.remove('mobile-left-open', 'mobile-right-open');
+      syncButtons();
+    };
+    const open = (side) => {
+      if (!isCompact()) return;
+      body.classList.toggle('mobile-left-open', side === 'left');
+      body.classList.toggle('mobile-right-open', side === 'right');
+      syncButtons();
+    };
+
+    leftToggle.addEventListener('click', () => {
+      const next = !body.classList.contains('mobile-left-open');
+      if (next) open('left'); else close();
+    });
+    rightToggle.addEventListener('click', () => {
+      const next = !body.classList.contains('mobile-right-open');
+      if (next) open('right'); else close();
+    });
+    body.addEventListener('click', (event) => {
+      if (!isCompact()) return;
+      const insidePanel = event.target.closest('#panel-left, #panel-right');
+      const toggle = event.target.closest('#btn-toggle-left-panel, #btn-toggle-right-panel');
+      const rail = event.target.closest('#nav-rail .rail-btn');
+      if (rail || (!insidePanel && !toggle && (body.classList.contains('mobile-left-open') || body.classList.contains('mobile-right-open')))) close();
+    });
+    document.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
+    window.addEventListener('resize', () => { if (!isCompact()) close(); });
+    syncButtons();
+  }
+
   function wireWorkspaceTabs() {
     const stages = {
       'cross-section': document.getElementById('canvas-stage'),
@@ -23,7 +65,7 @@
       if (csWorkstations) csWorkstations.hidden = !isCs;
     }
 
-    document.querySelectorAll('.ws-tab').forEach((tab) => {
+    document.querySelectorAll('.ws-tab[data-tab]').forEach((tab) => {
       tab.addEventListener('click', () => {
         if (tab.dataset.locked) {
           App.Toast.show(`${tab.textContent.trim()} arrives in ${tab.dataset.locked}`);
@@ -58,7 +100,11 @@
       { title: 'Development length, lap length, anchorage, BBS', desc: 'Ld/lap per IS 456 bond-stress method, hook length, bend deduction, real BBS cutting length, IS 13920 no-lap zone.', state: 'done' },
       { title: 'PDF & Excel export', desc: 'Themed per-column PDF pages (drawing, tables, checks) + full project summary; one Excel sheet per column + a summary sheet.', state: 'done' },
       { title: 'Final polish, testing, optimization', desc: 'Fixed a real inset-geometry inversion bug, input validation clamps, an in-repo Node test suite, accessibility labels, search debounce.', state: 'done' },
+      { title: 'Staircase module', desc: 'Dog-legged, quarter-turn and straight waist-slab stairs: geometry engine, exact load statics (SFD/BMD), IS 456 flexure / shear / deflection / anchorage design, bent-bar BBS, drawing (section + plan), calculations, PDF/Excel report and 3D view — with its own seven workstations.', state: 'done' },
       { title: 'Load Analysis engine (Phases A–E)', desc: 'Section properties (centroid/I/Z/orientation), member conditions (K-factors, slenderness), load combinations per code, full P-M interaction diagram, shear/tie/confinement checks, BBS integration — plus the Load Analysis workspace tab, diagram, and PDF export.', state: 'done' },
+      { title: 'Building Modeler foundation', desc: 'Versioned unified model, interactive 3D and CAD-grid 2D plan workstations, project templates, shape-accurate physical profiles, editable grid dimensions, structural registry and element connectivity.', state: 'done' },
+      { title: 'Beam Design & Detailing', desc: 'Shared beam sections and physical-instance links, 1D FE analysis, IS 456 flexure/shear checks, CAD-grid elevation with support/reaction/SFD/BMD/deflection SVGs, detailed zone-based BBS and printable reports.', state: 'done' },
+      { title: 'Global building analysis & load transfer', desc: '3D frame/shell analysis, slab-to-beam distribution, beam-column load transfer, diaphragms, support conditions, global combinations and verified result transfer into member design.', state: 'current' },
     ];
     const el = document.getElementById('roadmap-list');
     el.innerHTML = phases.map((p, i) => `
@@ -74,6 +120,7 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    wireResponsivePanels();
     App.Theme.init();
     App.state.load();
 
@@ -89,7 +136,41 @@
     App.ReportPanel.init();
     App.ThreeDView.init();
 
+    // Staircase module
+    App.StairList.init();
+    App.StairProperties.init();
+    App.StairCanvas.init();
+    App.StairCalcPanel.init();
+    App.StairDesignPanel.init();
+    App.StairBbsPanel.init();
+    App.StairReportPanel.init();
+    App.StairThreeD.init();
+    App.StairWorkspace.init();
+    App.BuildingWorkspace.init();
+
+    // Beam design and detailing module
+    App.BeamList.init();
+    App.BeamProperties.init();
+    App.BeamWorkspace.init();
+
+    // Footing design, geotechnical checks, drawings and reinforcement schedule
+    App.FootingList.init();
+    App.FootingProperties.init();
+    App.FootingWorkspace.init();
+
+    // Slab panel analysis, reinforcement, CAD drawings and BBS.
+    App.SlabList.init();
+    App.SlabProperties.init();
+    App.SlabWorkspace.init();
+
+    // RCC structural wall design, CAD drawings, BBS and 3D reinforcement model.
+    App.WallList.init();
+    App.WallProperties.init();
+    App.WallWorkspace.init();
+
     wireWorkspaceTabs();
+    if (App.ModulePanelViews) App.ModulePanelViews.init();
+    App.ModuleSwitch.init();
     renderRoadmap();
 
     App.Toast.show('Project loaded — autosaving to this browser');
