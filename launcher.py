@@ -39,7 +39,7 @@ REQUIRED_APP_FILES = (
     "main.js",
     "css/variables.css",
 )
-UV = HERE / "uv.exe"
+PYTHON = HERE / "runtime" / "python.exe"
 BUNDLED_ARCHIVE = HERE / "payload.zip"
 BUNDLED_REVISION_FILE = HERE / "bundled_revision.txt"
 
@@ -123,7 +123,7 @@ def latest_commit(repo: str, branch: str) -> tuple[str, str]:
         f"https://api.github.com/repos/{repo}/commits"
         f"?sha={branch_query}&per_page=1"
     )
-    payload = json.loads(get(url, timeout=25).decode("utf-8"))
+    payload = json.loads(get(url, timeout=8).decode("utf-8"))
     if not isinstance(payload, list) or not payload:
         raise RuntimeError("GitHub did not return a latest SteelIQ commit.")
 
@@ -413,24 +413,20 @@ def run_app() -> None:
     if not is_valid_app(APP):
         missing = ", ".join(missing_app_files(APP))
         raise RuntimeError(f"SteelIQ app files are incomplete: {missing}")
-    if not UV.is_file():
-        raise RuntimeError(f"The SteelIQ Python runner is missing: {UV}")
+    if not PYTHON.is_file():
+        raise RuntimeError(
+            "The offline Python/Chromium runtime is missing. "
+            f"Expected: {PYTHON}"
+        )
 
     ROOT.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["STEELIQ_DATA_DIR"] = str(ROOT)
     env["STEELIQ_CHANNEL"] = configuration()[1]
     env["STEELIQ_APP_DIR"] = str(APP)
-    env["UV_CACHE_DIR"] = str(ROOT / "uv-cache")
 
     command = [
-        str(UV),
-        "run",
-        "--no-project",
-        "--python",
-        "3.12",
-        "--with-requirements",
-        str(HERE / "desktop" / "requirements.txt"),
+        str(PYTHON),
         str(HERE / "desktop" / "steeliq.py"),
     ]
 
