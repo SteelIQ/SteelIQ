@@ -20,7 +20,7 @@ OutFile "${OUTPUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\SteelIQ"
 InstallDirRegKey HKCU "Software\SteelIQ" "InstallLocation"
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
+SetCompressor zlib
 ShowInstDetails show
 ShowUnInstDetails show
 
