@@ -7,4 +7,4 @@ The following libraries are bundled locally so SteelIQ and its export/3D workspa
 - **SheetJS Community Edition 0.18.5** — `xlsx.full.min.js`; upstream: https://github.com/SheetJS/sheetjs/tree/v0.18.5; licence: `licenses/SheetJS-LICENSE.txt`.
 - **Three.js r128** — `three.min.js` and `OrbitControls.js`; upstream: https://github.com/mrdoob/three.js/tree/r128; licence: `licenses/three.js-LICENSE.txt`.
 
-The Google Fonts stylesheet remains an optional online enhancement; system fonts are used when offline.
+The workspace uses local system font stacks; no network-hosted fonts are required.
