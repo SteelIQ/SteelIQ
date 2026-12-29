@@ -11,6 +11,9 @@ Unicode True
   !define OUTPUT_FILE "${ROOT_DIR}\dist\SteelIQ-Setup.exe"
 !endif
 
+!ifndef PAYLOAD_DIR
+  !define PAYLOAD_DIR "${ROOT_DIR}\dist"
+!endif
 Name "SteelIQ"
 Caption "SteelIQ Setup"
 OutFile "${OUTPUT_FILE}"
@@ -28,7 +31,7 @@ VIAddVersionKey "FileVersion" "1.0.0.0"
 VIAddVersionKey "CompanyName" "SteelIQ"
 
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "SteelIQ Setup installs a small launcher only. On first launch, SteelIQ downloads the web application from the public SteelIQ GitHub repository. The Chromium runtime is installed on first launch as well. An internet connection is required for first setup and future updates."
+!define MUI_WELCOMEPAGE_TEXT "SteelIQ Setup installs a local copy of the complete SteelIQ repository. The application can open without GitHub; when internet is available, it checks for updates and installs them automatically. The Chromium desktop runtime may need to be provisioned the first time."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\uvw.exe"
 !define MUI_FINISHPAGE_RUN_PARAMETERS 'run --no-project --python 3.12 launcher.py'
 !define MUI_FINISHPAGE_RUN_TEXT "Launch SteelIQ"
@@ -50,6 +53,8 @@ Section "SteelIQ" SecSteelIQ
   File /oname=launcher.py "${ROOT_DIR}\launcher.py"
   File /oname=repo.txt "${ROOT_DIR}\repo.txt"
   File /oname=channel.txt "${ROOT_DIR}\channel.txt"
+  File /oname=payload.zip "${PAYLOAD_DIR}\payload.zip"
+  File /oname=bundled_revision.txt "${PAYLOAD_DIR}\bundled_revision.txt"
 
   CreateDirectory "$INSTDIR\desktop"
   SetOutPath "$INSTDIR\desktop"
@@ -78,6 +83,8 @@ Section "Uninstall"
   Delete "$INSTDIR\launcher.py"
   Delete "$INSTDIR\repo.txt"
   Delete "$INSTDIR\channel.txt"
+  Delete "$INSTDIR\payload.zip"
+  Delete "$INSTDIR\bundled_revision.txt"
   Delete "$INSTDIR\desktop\steeliq.py"
   Delete "$INSTDIR\desktop\requirements.txt"
   RMDir "$INSTDIR\desktop"
