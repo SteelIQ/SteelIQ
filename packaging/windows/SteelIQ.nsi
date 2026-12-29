@@ -32,7 +32,7 @@ VIAddVersionKey "CompanyName" "SteelIQ"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TEXT "SteelIQ Setup installs a local copy of the complete SteelIQ repository. The application can open without GitHub; when internet is available, it checks for updates and installs them automatically. The Chromium desktop runtime may need to be provisioned the first time."
-!define MUI_FINISHPAGE_RUN "$INSTDIR\runtime\python.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\runtime\venv\Scripts\python.exe"
 !define MUI_FINISHPAGE_RUN_PARAMETERS '"$INSTDIR\launcher.py"'
 !define MUI_FINISHPAGE_RUN_TEXT "Launch SteelIQ"
 
@@ -49,8 +49,14 @@ Section "SteelIQ" SecSteelIQ
   SetOutPath "$INSTDIR"
   CreateDirectory "$INSTDIR\runtime"
   SetOutPath "$INSTDIR\runtime"
-  File /r "${RUNTIME_DIR}\*.*"
+  File /r "${RUNTIME_DIR}\\*.*"
   SetOutPath "$INSTDIR"
+
+  ; Make the bundled virtual environment portable after installation.
+  FileOpen $0 "$INSTDIR\\runtime\\venv\\pyvenv.cfg" "w"
+  FileWrite $0 "home = $INSTDIR\\runtime\\python$\\r$\\n"
+  FileWrite $0 "include-system-site-packages = false$\\r$\\n"
+  FileClose $0
 
   File /oname=launcher.py "${ROOT_DIR}\launcher.py"
   File /oname=repo.txt "${ROOT_DIR}\repo.txt"
